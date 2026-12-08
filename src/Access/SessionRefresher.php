@@ -47,8 +47,8 @@ final class SessionRefresher
         $sameUser = is_array($stored) && ($stored['user'] ?? null) === $userId;
 
         $groupsChanged = self::normalize($groups) !== self::normalize($session['webDocgroups'] ?? []);
-        // A marker of another user, or a revision that moved since the marker was written.
-        $revisionMoved = is_array($stored) && (!$sameUser || ($token !== null && ($stored['revision'] ?? null) !== $token));
+        // No marker (first request after sign-in), a marker of another user, or a revision that moved.
+        $revisionMoved = !$sameUser || ($token !== null && ($stored['revision'] ?? null) !== $token);
 
         if ($groupsChanged || $revisionMoved) {
             $session['webDocgroups'] = $groups;

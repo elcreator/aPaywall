@@ -34,10 +34,10 @@ it('rewrites the session only when the groups or the revision changed', function
     $session = pwSignedIn($user);
     $refresher = app(SessionRefresher::class);
 
-    // Right after sign-in the groups are current: only the marker is added.
-    expect($refresher->refresh($session))->toBeFalse()
+    // The first request after sign-in has no marker: groups and names are reloaded once.
+    expect($refresher->refresh($session))->toBeTrue()
         ->and($session['webDocgroups'])->toBe([])
-        ->and($session)->not->toHaveKey('webUserGroupNames')
+        ->and($session['webUserGroupNames'])->toBe([])
         ->and($session[SessionRefresher::SESSION_KEY])->toBe(['user' => $user, 'revision' => '0:0']);
 
     $before = $session;
@@ -156,4 +156,17 @@ it('refreshes $_SESSION on OnWebPageInit', function (array $config) {
 
     expect($_SESSION['webDocgroups'])->toContain(pwDocGroupOf(pwGroupOf($config, end($codes))));
     unset($_SESSION);
+})->with(pwLevelSets());
+
+it('reloads stale group names on the first request of a session without a marker', function (array $config) {
+    pwBoot($config);
+    $codes = pwCodes($config);
+    $user = pwUserAt($config, end($codes));
+    $session = pwSignedIn($user) + ['webUserGroupNames' => ['Old group'], 'webDocgrpNames' => ['stale']];
+
+    expect(app(SessionRefresher::class)->refresh($session))->toBeTrue()
+        ->and($session['webUserGroupNames'])->toBe([pwGroupOf($config, end($codes))])
+        ->and($session['webDocgroups'])->toBe(pwSignedIn($user)['webDocgroups'])
+        ->and($session)->not->toHaveKey('webDocgrpNames')
+        ->and($session[SessionRefresher::SESSION_KEY])->toBe(['user' => $user, 'revision' => '0:0']);
 })->with(pwLevelSets());

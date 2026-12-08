@@ -150,3 +150,27 @@ it('exposes the service to templates as paywall()', function (array $config) {
     expect(paywall())->toBe(app(Paywall::class))
         ->and(paywall()->level())->toBe(pwCodes($config)[0]);
 })->with(pwLevelSets());
+
+it('ignores a TV value left behind by a former template, in the listing and in the gate', function (array $config) {
+    pwBoot($config);
+    $paywall = app(Paywall::class);
+    $codes = pwCodes($config);
+    $doc = pwDocument('Moved', pwArticle(), end($codes));
+    expect($paywall->requiredLevel($doc))->toBe(end($codes));
+
+    // Switched to a template without the TV; the value row stays behind.
+    DB::table('site_content')->where('id', $doc)->update(['template' => 8]);
+    PwState::$app->forgetInstance(Elcreator\aPaywall\Access\RequiredLevels::class);
+    PwState::$app->forgetInstance(Paywall::class);
+    PwState::$app->forgetInstance(Elcreator\aPaywall\Content\ContentGate::class);
+    $paywall = app(Paywall::class);
+
+    expect(DB::table('site_tmplvar_contentvalues')->where('contentid', $doc)->value('value'))->toBe(end($codes))
+        ->and($paywall->requiredLevel($doc))->toBe($codes[0])
+        ->and($paywall->listing([['id' => $doc, 'content' => pwArticle()]])[0])->toMatchArray(['paywall_locked' => false, 'content' => pwArticle()])
+        ->and($paywall->lockIcon($doc))->toBe('');
+
+    PwState::$site->document = pwDocumentObject($doc);
+    expect(PwState::$site->document)->not->toHaveKey('access_level')
+        ->and(app(Elcreator\aPaywall\Content\ContentGate::class)->render())->toBe(pwArticle());
+})->with(pwLevelSets());

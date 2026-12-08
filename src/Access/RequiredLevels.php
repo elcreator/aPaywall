@@ -107,10 +107,13 @@ final class RequiredLevels
 
         foreach ($rows as $row) {
             $id = (int) $row->id;
-            $value = (string) ($row->value ?? '');
+            // Only a TV of the document's current template counts, as in the core's document object:
+            // a value left behind by a former template is ignored.
+            $value = '';
 
-            if ($value === '' && $row->assigned !== null) {
-                $value = (string) ($tv->default_text ?? '');
+            if ($row->assigned !== null) {
+                $value = (string) ($row->value ?? '');
+                $value = $value !== '' ? $value : (string) ($tv->default_text ?? '');
             }
 
             $out[$id] = $this->levels->resolve($value);
