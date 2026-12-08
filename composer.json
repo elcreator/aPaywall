@@ -1,8 +1,8 @@
 {
   "name": "elcreator/apaywall",
-  "description": "aPaywall: ordered access levels on EVO user groups, server-side teasers, house ads for the lowest levels and cache-safe output for Evolution CMS.",
+  "description": "aPaywall: ordered access levels on EVO user groups, server-side teasers, house ads for the lowest levels and cache-safe output, plus one-off products, signed downloads and download credits for Evolution CMS.",
   "type": "evolutioncms-plugin",
-  "keywords": ["evo", "evocms", "evolution-cms", "paywall", "membership", "teaser", "ads"],
+  "keywords": ["evo", "evocms", "evolution-cms", "paywall", "membership", "teaser", "ads", "downloads"],
   "license": "GPL-3.0-or-later",
   "require": {
     "php": "^8.3",
@@ -15,7 +15,9 @@
     "pestphp/pest": "^4.0"
   },
   "suggest": {
-    "elcreator/alattex": "Latte templates: {paywall()->level()} works there as in Blade"
+    "elcreator/alattex": "Latte templates: {paywall()->level()} works there as in Blade",
+    "elcreator/afina": "Grants one-off products for paid shop orders and download credits from AllowanceGranted",
+    "seiger/scommerce": "The shop whose orders sell the products and whose checkout asks for the withdrawal waiver"
   },
   "autoload": {
     "psr-4": {

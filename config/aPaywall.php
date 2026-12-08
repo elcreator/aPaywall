@@ -63,4 +63,65 @@ return [
         // With cache_type = 2, add the reader's sign-in state, level and document groups (hashed) to the page cache key.
         'page_key' => true,
     ],
+
+    /*
+     * One-off products a paid order grants, by SKU (the shop line's SKU or its product SKU, any case):
+     *   label   shown in the downloads list;
+     *   files   file key => path in the download store (keys: letters, digits, `.`, `_`, `-`);
+     *   group   an EVO user group the buyer joins, e.g. the group that reads one course's lessons;
+     *           never a level group;
+     *   credit  true: a download credit can be exchanged for it ("Get with credit");
+     *   level   readers at this level or above download it without buying (null: only buyers).
+     * `php artisan apaywall:check` validates this list. The entry below is an example; replace it.
+     */
+    'products' => [
+        // 'PACK-EXAMPLE' => ['label' => 'Example pack', 'files' => ['zip' => 'packs/example.zip'], 'credit' => true],
+    ],
+
+    // Which shop orders grant products, as aFina reports them.
+    'orders' => [
+        // The aFina commerce source whose order ids the consumer reads.
+        'source' => 'scommerce',
+        // aFina environments with a consumer; add `test` for test checkouts. Only rights and credits of these
+        // environments count: a test payment on a live-only site gives nothing.
+        'environments' => ['live'],
+        // Order payment statuses that mean paid in full (sCommerce: 3 paid).
+        'paid_statuses' => [3],
+        // Payment statuses that take the rights back (sCommerce: 6 refunded, 7 partially refunded).
+        'revoke_payment_statuses' => [6, 7],
+        // Order statuses that take the rights back (sCommerce: 0 deleted, 9 cancelled, 12 returned, 13 failed).
+        'revoke_statuses' => [0, 9, 12, 13],
+        // Whether a disputed payment (chargeback) takes the rights back at once. Off: they stay until a refund or
+        // cancellation; a revoke is final, so a won dispute could not bring them back.
+        'revoke_on_chargeback' => false,
+        // Payment statuses of a dispute (sCommerce: 8 disputed).
+        'dispute_payment_statuses' => [8],
+    ],
+
+    'downloads' => [
+        // Directory outside the web root; null = core/storage/app/paywall.
+        'root' => null,
+        // A Laravel filesystem disk (config/filesystems.php) instead of the directory, e.g. S3; null = the directory.
+        // For any other store, e.g. an aMount mount, bind your own Elcreator\aPaywall\Downloads\FileStore.
+        'disk' => null,
+        // How long a download link is valid.
+        'link_minutes' => 30,
+        // 32 random bytes, base64 or hex, that sign download links; empty = a key generated once and kept in the database.
+        'key' => env('APAYWALL_DOWNLOAD_KEY', ''),
+    ],
+
+    'credits' => [
+        // The allowance kind of AllowanceGranted events that counts as download credits.
+        'allowance' => 'downloads',
+    ],
+
+    // The right of withdrawal waiver for digital content in a one-off purchase.
+    'withdrawal' => [
+        // The statutory withdrawal period named in the checkbox text.
+        'period_days' => 14,
+        // Raise it whenever the checkbox text changes; it is stored with every consent.
+        'text_version' => '1',
+        // The checkout field of the checkbox.
+        'field' => 'paywall_withdrawal_waiver',
+    ],
 ];

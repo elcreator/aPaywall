@@ -88,4 +88,26 @@ final class FakeSite implements Site
     {
         $this->warnings[] = $message;
     }
+
+    public string $requestUri = '/account/';
+
+
+    public function routeUrl(string $path): string
+    {
+        return '/' . ltrim($path, '/');
+    }
+
+    public function requestUri(): string
+    {
+        return $this->requestUri;
+    }
+
+    public function csrfToken(): string
+    {
+        if (!isset($_SESSION) || !is_array($_SESSION)) {
+            return '';
+        }
+
+        return Elcreator\aPaywall\Http\FormToken::issue($_SESSION);
+    }
 }

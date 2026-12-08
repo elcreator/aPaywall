@@ -1,0 +1,38 @@
+<?php
+
+namespace Elcreator\aPaywall\Support;
+
+use Illuminate\Database\ConnectionInterface;
+
+/**
+ * Named row locks held until the surrounding transaction ends. The row is created first, so the
+ * locking read never meets a missing key (a gap lock would not serialize two first callers).
+ *
+ * Lock order, everywhere: an order's `paywall_orders` row (grants and revokes), then spend locks
+ * sorted by SKU (grants and credit spends), then course group locks sorted by group id.
+ */
+final class Locks
+{
+    public const TABLE = 'paywall_locks';
+
+    public function __construct(private readonly ConnectionInterface $db)
+    {
+    }
+
+    public static function group(int $userId, int $groupId): string
+    {
+        return 'group:' . $userId . ':' . $groupId;
+    }
+
+    public static function spend(int $userId, string $sku): string
+    {
+        return 'spend:' . $userId . ':' . strtoupper($sku);
+    }
+
+    /** Call inside a transaction. */
+    public function take(string $name): void
+    {
+        $this->db->table(self::TABLE)->insertOrIgnore(['name' => $name]);
+        $this->db->table(self::TABLE)->where('name', $name)->lockForUpdate()->value('name');
+    }
+}

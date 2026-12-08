@@ -51,6 +51,8 @@ final class PwState
     public static array $groups = [];
 
     public static int $nextUser = 100;
+
+    public static string $downloadRoot = '';
 }
 
 /**

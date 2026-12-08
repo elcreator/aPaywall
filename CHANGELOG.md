@@ -7,6 +7,36 @@ All notable changes to this package are recorded here. The format follows
 
 ### Added
 
+- One-off products from configuration (`products`): files, a course user group, credit eligibility and an optional
+  level that downloads without buying, validated as a whole (also by `apaywall:check`).
+- aFina consumer per environment granting the products of fully paid orders and revoking them for good on refund,
+  cancellation or deletion, reading the order again on every event (`PaymentCaptured`, `PaymentRefunded`, order
+  events); course groups joined and left row by row with the access revision raised.
+- Signed, expiring download links and `GET paywall/download/{token}`, which refreshes the session groups and checks
+  the right on every request; files outside the web root, in a directory, on a filesystem disk or in a bound store.
+- Download credits per user and period from `AllowanceGranted` (contract v1), lapsing at the period end, spent
+  atomically with `POST paywall/credit`; products got with a credit survive refunds.
+- Snippets `aPaywallDownloads` (account and thank-you pages, credit offers) and `aPaywallWithdrawal`, and sCommerce
+  checkout hooks requiring and storing the right of withdrawal waiver (`withdrawal.period_days`, `text_version`);
+  `sCommerce.OrderCancelled` and `sCommerce.OrderDeleted` revoke an order's rights at once.
+- Rights and credits count only for the environments in `orders.environments`; `orders.revoke_on_chargeback`
+  (default false) lets a disputed payment take the rights back.
+- Grants and revokes of one order are serialised on its `paywall_orders` row, so a revoke that wins a race stays
+  final; rights, revocations, credits and consents are kept apart per environment; the package releases a course
+  membership it removed, so one an admin gives later is never taken.
+- Course memberships are derived from active rights under a (user, group) row lock (`paywall_locks`), taken after the
+  order or spend lock and sorted by group id; the access revision is raised in the same transaction, and any re-run
+  repairs a membership that does not match. Credit spends are serialised per user and product across environments.
+- The waiver field and the checkout rules see a quick order's product as sCommerce will build its line; order grants
+  take the spend locks of their products; `AllowanceGranted` is checked against the contract before any skip.
+- The credit form carries the package's own session token: the core checks CSRF only for manager sessions. Snippets,
+  routes and checkout hooks fail closed and quietly (empty output, 403, generic refusal) before the migration or with
+  a broken configuration.
+
+## [0.1.0] - 2026-12-08
+
+### Added
+
 - Access levels from configuration: any number, any codes, ordered by unique ranks, each level above the lowest granted
   by EVO user groups. The configuration is validated (codes, ranks, groups) with every problem reported; the
   `apaywall:check` command also checks that the groups exist.

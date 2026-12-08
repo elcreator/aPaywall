@@ -120,7 +120,7 @@ it('registers and boots on the container, adding the snippets and listeners', fu
     $provider->register();
     $provider->boot();
 
-    expect(array_keys(PaywallTestCore::$snippets))->toBe(['aPaywallContent', 'aPaywallUpsell', 'aPaywallAds', 'aPaywallLock', 'aPaywallLevel'])
+    expect(array_keys(PaywallTestCore::$snippets))->toBe(['aPaywallContent', 'aPaywallUpsell', 'aPaywallAds', 'aPaywallLock', 'aPaywallLevel', 'aPaywallDownloads', 'aPaywallWithdrawal'])
         ->and(config('cms.settings.aPaywall.tv'))->toBe('access_level')
         ->and(config('cms.settings.aPaywall.levels'))->toHaveCount(3)
         ->and($app->make(Site::class))->toBe(PwState::$site)
@@ -176,4 +176,31 @@ it('names no private document that no level opens on the unauthorized page', fun
     expect(PwState::$app->make(RefusedPage::class)->render((string) $staff))
         ->not->toContain('Staff handbook')
         ->toContain('data-paywall-level="member"');
+});
+
+it('builds route URLs under the base URL and reads the request path and form token from the session', function () {
+    pwBoot(pwLevelSets()['two levels'][0]);
+    $site = new EvoSite();
+
+    PaywallTestCore::$config = ['base_url' => '/shop/'];
+    expect($site->routeUrl('paywall/download/abc'))->toBe('/shop/paywall/download/abc');
+    PaywallTestCore::$config = ['base_url' => '/'];
+    expect($site->routeUrl('/paywall/credit'))->toBe('/paywall/credit');
+
+    $_SERVER['REQUEST_URI'] = '/account/?tab=2';
+    expect($site->requestUri())->toBe('/account/?tab=2');
+    $_SERVER['REQUEST_URI'] = '//evil.example/';
+    expect($site->requestUri())->toBe('/');
+    unset($_SERVER['REQUEST_URI']);
+    expect($site->requestUri())->toBe('/');
+
+    $_SESSION = [];
+    $token = $site->csrfToken();
+    expect($token)->toMatch('/^[0-9a-f]{64}$/')
+        ->and($site->csrfToken())->toBe($token)
+        ->and(Elcreator\aPaywall\Http\FormToken::valid($_SESSION, $token))->toBeTrue()
+        ->and(Elcreator\aPaywall\Http\FormToken::valid($_SESSION, strtoupper($token)))->toBeFalse()
+        ->and(Elcreator\aPaywall\Http\FormToken::valid([], $token))->toBeFalse();
+    unset($_SESSION);
+    expect($site->csrfToken())->toBe('');
 });
