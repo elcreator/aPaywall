@@ -149,7 +149,8 @@ request), otherwise the visitor's cart. When the order holds a product,
 sCommerce requires the box (`sCommerce.CheckoutValidationRules`), and `sCommerce.BeforeOrderCreate` checks it again
 for every checkout path. The consent is stored in `meta.apaywall.withdrawal` and, once the order exists, in
 `paywall_withdrawal_consents`: time, `withdrawal.text_version`, `withdrawal.period_days` (default 14) and the SKUs.
-Raise `text_version` whenever you change the text. sCommerce is not patched.
+Raise `text_version` whenever you change the text. sCommerce is not patched. The provisions behind the waiver, the
+14 days and the stored consent, and what the package leaves to the shop, are in [docs/legal-basis.md](docs/legal-basis.md).
 
 ## Tests
 

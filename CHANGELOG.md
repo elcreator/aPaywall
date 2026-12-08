@@ -7,6 +7,8 @@ All notable changes to this package are recorded here. The format follows
 
 ### Added
 
+- `docs/legal-basis.md`: the legal basis of the withdrawal waiver, the 14-day period, the stored consent and the
+  minimisation policies, with entry IDs referenced from config, code and `lang/en`.
 - One-off products from configuration (`products`): files, a course user group, credit eligibility and an optional
   level that downloads without buying, validated as a whole (also by `apaywall:check`).
 - aFina consumer per environment granting the products of fully paid orders and revoking them for good on refund,

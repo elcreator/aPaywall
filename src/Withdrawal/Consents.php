@@ -4,7 +4,10 @@ namespace Elcreator\aPaywall\Withdrawal;
 
 use Illuminate\Database\ConnectionInterface;
 
-/** Right of withdrawal waivers, one per order and environment: when, which text version, which period, which products. */
+/**
+ * Right of withdrawal waivers, one per order and environment: when, which text version, which period, which products.
+ * LB-EU-WAIVER-CONFIRMATION, LB-SK-WAIVER-CONFIRMATION (docs/legal-basis.md).
+ */
 final class Consents
 {
     public const TABLE = 'paywall_withdrawal_consents';

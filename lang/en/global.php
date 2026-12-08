@@ -37,6 +37,8 @@ return [
     'credits_result_expired' => 'The form has expired. Please try again.',
     'credits_result_unavailable' => 'Credits cannot be used right now. Please try again later.',
 
+    // Express consent and acknowledgement of losing the right: LB-EU-DIGITAL-WAIVER, LB-SK-DIGITAL-WAIVER; :days is
+    // the period of LB-EU-WITHDRAWAL-14, LB-SK-WITHDRAWAL-14. A changed withdrawal_label needs a new withdrawal.text_version.
     'withdrawal_label' => 'I want access to the digital content right away and acknowledge that I thereby lose my :days-day right of withdrawal.',
     'withdrawal_required' => 'Please confirm that you want the digital content right away and give up the :days-day right of withdrawal.',
     'withdrawal_unavailable' => 'This order cannot be placed right now. Please try again later.',

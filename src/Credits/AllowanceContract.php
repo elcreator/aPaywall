@@ -29,6 +29,7 @@ final class AllowanceContract
     public const ENTITY = 'subscription';
     public const MAX_QUANTITY = 1000;
 
+    /** The payload members the consumer needs, nothing else (LB-EU-GDPR-MINIMISATION). */
     public const MINIMISATION = [
         'mode' => 'allowlist',
         'allow' => ['/allowance_id', '/environment', '/local_user_id', '/allowance', '/quantity', '/period_start', '/period_end'],
