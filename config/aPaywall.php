@@ -115,11 +115,13 @@ return [
         'allowance' => 'downloads',
     ],
 
-    // The right of withdrawal waiver for digital content in a one-off purchase.
+    // The right of withdrawal waiver for digital content in a one-off purchase (LB-EU-DIGITAL-WAIVER,
+    // LB-SK-DIGITAL-WAIVER in docs/legal-basis.md).
     'withdrawal' => [
-        // The statutory withdrawal period named in the checkbox text.
+        // The statutory withdrawal period named in the checkbox text (LB-EU-WITHDRAWAL-14, LB-SK-WITHDRAWAL-14).
         'period_days' => 14,
-        // Raise it whenever the checkbox text changes; it is stored with every consent.
+        // Raise it whenever the checkbox text changes; it is stored with every consent
+        // (LB-EU-WAIVER-CONFIRMATION, LB-SK-WAIVER-CONFIRMATION).
         'text_version' => '1',
         // The checkout field of the checkbox.
         'field' => 'paywall_withdrawal_waiver',

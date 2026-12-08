@@ -34,7 +34,7 @@ final class EntitlementSubscriber implements EventSubscriberInterface
 
     /**
      * Minimisation policy: the order link and ledger kind of a payment, the source, id and statuses
-     * of an order event. Amounts, provider data, contacts and lines stay out.
+     * of an order event. Amounts, provider data, contacts and lines stay out. LB-EU-GDPR-MINIMISATION.
      */
     public const MINIMISATION = [
         'mode' => 'allowlist',

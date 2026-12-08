@@ -5,8 +5,11 @@ namespace Elcreator\aPaywall\Withdrawal;
 /** The `withdrawal` configuration. */
 final readonly class WithdrawalSettings
 {
+    /** LB-EU-WITHDRAWAL-14, LB-SK-WITHDRAWAL-14 (docs/legal-basis.md). */
+    public const DEFAULT_PERIOD_DAYS = 14;
+
     public function __construct(
-        public int $periodDays = 14,
+        public int $periodDays = self::DEFAULT_PERIOD_DAYS,
         public string $textVersion = '1',
         public string $field = 'paywall_withdrawal_waiver',
     ) {
@@ -18,7 +21,7 @@ final readonly class WithdrawalSettings
         $field = (string) ($config['field'] ?? 'paywall_withdrawal_waiver');
 
         return new self(
-            max(0, (int) ($config['period_days'] ?? 14)),
+            max(0, (int) ($config['period_days'] ?? self::DEFAULT_PERIOD_DAYS)),
             trim((string) ($config['text_version'] ?? '1')) ?: '1',
             preg_match('/^[a-z][a-z0-9_]{0,63}$/D', $field) ? $field : 'paywall_withdrawal_waiver',
         );

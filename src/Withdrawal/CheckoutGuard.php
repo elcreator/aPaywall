@@ -22,6 +22,9 @@ use Illuminate\Database\Eloquent\Model;
  *
  * A configuration that cannot be read never reaches the shopper: the field stays optional, and the
  * order is refused with a generic message (it might hold digital content nobody could deliver).
+ *
+ * Legal basis: LB-EU-DIGITAL-WAIVER, LB-SK-DIGITAL-WAIVER; the stored consent: LB-EU-WAIVER-CONFIRMATION,
+ * LB-SK-WAIVER-CONFIRMATION (docs/legal-basis.md).
  */
 final class CheckoutGuard
 {

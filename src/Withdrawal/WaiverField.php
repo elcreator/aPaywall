@@ -13,7 +13,7 @@ use Elcreator\aPaywall\Support\Text;
  * product in `&product` / `&option` or the request's `productId` / `optionId`, otherwise the
  * visitor's cart. It appears, required, when they include a product of the catalog, and not at all
  * when they do not. When sCommerce cannot tell, it appears unrequired and the order check decides.
- * Depends on the visitor, so uncached only.
+ * Depends on the visitor, so uncached only. LB-EU-DIGITAL-WAIVER, LB-SK-DIGITAL-WAIVER (docs/legal-basis.md).
  */
 final class WaiverField
 {
