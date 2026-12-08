@@ -4,6 +4,7 @@ use Elcreator\aPaywall\Credits\Credits;
 use Elcreator\aPaywall\Downloads\DownloadKey;
 use Elcreator\aPaywall\Purchases\Entitlements;
 use Elcreator\aPaywall\Purchases\PurchaseOrders;
+use Elcreator\aPaywall\Support\Locks;
 use Elcreator\aPaywall\Withdrawal\Consents;
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\Schema\Blueprint;
@@ -86,6 +87,13 @@ return new class extends Migration
             });
         }
 
+        if (!Schema::hasTable(Locks::TABLE)) {
+            Schema::create(Locks::TABLE, function (Blueprint $table) {
+                $table->comment('aPaywall: rows locked to serialize changes of one membership or spend');
+                $table->string('name', 96)->primary();
+            });
+        }
+
         if (!Schema::hasTable(DownloadKey::TABLE)) {
             Schema::create(DownloadKey::TABLE, function (Blueprint $table) {
                 $table->comment('aPaywall: generated secrets, e.g. the download link key');
@@ -98,7 +106,7 @@ return new class extends Migration
 
     public function down(): void
     {
-        foreach ([DownloadKey::TABLE, Consents::TABLE, Credits::TABLE, PurchaseOrders::TABLE, Entitlements::TABLE] as $table) {
+        foreach ([Locks::TABLE, DownloadKey::TABLE, Consents::TABLE, Credits::TABLE, PurchaseOrders::TABLE, Entitlements::TABLE] as $table) {
             Schema::dropIfExists($table);
         }
     }

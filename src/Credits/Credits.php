@@ -4,9 +4,10 @@ namespace Elcreator\aPaywall\Credits;
 
 use Elcreator\aPaywall\Access\AccessRevision;
 use Elcreator\aPaywall\Purchases\Catalog;
-use Elcreator\aPaywall\Purchases\CourseGroups;
+use Elcreator\aPaywall\Purchases\CourseMembership;
 use Elcreator\aPaywall\Purchases\Entitlements;
 use Elcreator\aPaywall\Purchases\Rights;
+use Elcreator\aPaywall\Support\Locks;
 use Illuminate\Database\ConnectionInterface;
 
 /**
@@ -35,7 +36,8 @@ final class Credits
         private Catalog|\Closure $catalog,
         private readonly Entitlements $entitlements,
         private readonly Rights $rights,
-        private readonly CourseGroups $groups,
+        private readonly CourseMembership $membership,
+        private readonly Locks $locks,
         private readonly AccessRevision $revisions,
         private readonly ?\Closure $clock = null,
     ) {
@@ -106,7 +108,15 @@ final class Credits
         }
 
         try {
-            $joined = $this->db->transaction(function () use ($userId, $product): bool {
+            $this->db->transaction(function () use ($userId, $product): void {
+                // One product per user, whatever environment the credit comes from: spends of it run one by one.
+                $this->locks->take(Locks::spend($userId, $product->sku));
+
+                if ($this->entitlements->has($userId, $product->sku, true) || $this->rights->byLevel($userId, $product)) {
+                    throw new SpendAborted(self::ALREADY_AVAILABLE);
+                }
+
+                $groups = $product->group === null ? [] : $this->membership->lock($userId, [$product->group]);
                 $grantIds = $this->open($userId)->whereColumn('spent', '<', 'quantity')->orderBy('period_end')->orderBy('id')->pluck('id')->all();
 
                 foreach ($grantIds as $grantId) {
@@ -119,24 +129,24 @@ final class Credits
                     }
 
                     $environment = (string) $this->db->table(self::TABLE)->where('id', $grantId)->value('environment');
-                    $added = $product->group !== null && $this->groups->join($userId, $product->group);
 
-                    // One credit right per product: a parallel request that got here first rolls this one back.
-                    if (!$this->entitlements->grantCredit($userId, $product, (int) $grantId, $environment, (string) $product->group, $added)) {
+                    if (!$this->entitlements->grantCredit($userId, $product, (int) $grantId, $environment, (string) $product->group)) {
                         throw new SpendAborted(self::ALREADY_AVAILABLE);
                     }
 
-                    return $added;
+                    foreach ($groups as $group) {
+                        if ($this->membership->sync($userId, $group)) {
+                            $this->revisions->bump($userId);
+                        }
+                    }
+
+                    return;
                 }
 
                 throw new SpendAborted(self::NO_CREDITS);
             });
         } catch (SpendAborted $aborted) {
             return $aborted->result;
-        }
-
-        if ($joined) {
-            $this->revisions->bump($userId);
         }
 
         return self::SPENT;

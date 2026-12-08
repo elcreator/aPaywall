@@ -33,6 +33,14 @@ final class CourseGroups
         return $this->db->table('member_groups')->insertOrIgnore(['user_group' => $id, 'member' => $userId]) > 0;
     }
 
+    /** A locking read: the latest committed membership. */
+    public function isMember(int $userId, string $name): bool
+    {
+        $id = $this->id($name) ?? throw new MissingGroup($name);
+
+        return $this->db->table('member_groups')->where('user_group', $id)->where('member', $userId)->lockForUpdate()->exists();
+    }
+
     public function leave(int $userId, string $name): void
     {
         if (($id = $this->id($name)) !== null) {

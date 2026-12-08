@@ -31,6 +31,8 @@ use Elcreator\aPaywall\Levels\InvalidLevelConfig;
 use Elcreator\aPaywall\Levels\Levels;
 use Elcreator\aPaywall\Purchases\Catalog;
 use Elcreator\aPaywall\Purchases\CourseGroups;
+use Elcreator\aPaywall\Purchases\CourseMembership;
+use Elcreator\aPaywall\Support\Locks;
 use Elcreator\aPaywall\Purchases\Entitlements;
 use Elcreator\aPaywall\Purchases\InvalidProductConfig;
 use Elcreator\aPaywall\Purchases\OrderPolicy;
@@ -233,13 +235,19 @@ class aPaywallServiceProvider extends ServiceProvider
         $app->singleton(Entitlements::class, static fn ($app) => new Entitlements($db($app), $app->make(OrderPolicy::class)->environments));
         $app->singleton(PurchaseOrders::class, static fn ($app) => new PurchaseOrders($db($app)));
         $app->singleton(CourseGroups::class, static fn ($app) => new CourseGroups($db($app)));
+        $app->singleton(Locks::class, static fn ($app) => new Locks($db($app)));
+        $app->singleton(CourseMembership::class, static fn ($app) => new CourseMembership(
+            $app->make(CourseGroups::class),
+            $app->make(Entitlements::class),
+            $app->make(Locks::class),
+        ));
         $app->singleton(PurchaseReconciler::class, static fn ($app) => new PurchaseReconciler(
             $db($app),
             $catalog,
             $app->make(OrderPolicy::class),
             $app->make(Entitlements::class),
             $app->make(PurchaseOrders::class),
-            $app->make(CourseGroups::class),
+            $app->make(CourseMembership::class),
             $app->make(AccessRevision::class),
         ));
         $app->singleton(Rights::class, static fn ($app) => new Rights(
@@ -251,7 +259,8 @@ class aPaywallServiceProvider extends ServiceProvider
             $catalog,
             $app->make(Entitlements::class),
             $app->make(Rights::class),
-            $app->make(CourseGroups::class),
+            $app->make(CourseMembership::class),
+            $app->make(Locks::class),
             $app->make(AccessRevision::class),
         ));
         $app->singleton(DownloadKey::class, static fn ($app) => new DownloadKey($db($app), (string) ($settings()['downloads']['key'] ?? '')));

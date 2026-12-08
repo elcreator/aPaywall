@@ -15,6 +15,9 @@ use Illuminate\Database\ConnectionInterface;
  *
  * A refund reported by the payment side revokes as well, whatever the order says (the shop may
  * record it later). Rights obtained with a credit are never touched here.
+ *
+ * Each order is changed under its `paywall_orders` row lock, then under the (user, group) locks of
+ * its course groups; the access revision is raised in the same transaction as the membership.
  */
 final class PurchaseReconciler
 {
@@ -31,7 +34,7 @@ final class PurchaseReconciler
         private readonly OrderPolicy $policy,
         private readonly Entitlements $entitlements,
         private readonly PurchaseOrders $orders,
-        private readonly CourseGroups $groups,
+        private readonly CourseMembership $membership,
         private readonly AccessRevision $revisions,
     ) {
     }
@@ -84,67 +87,74 @@ final class PurchaseReconciler
                 return null;
             }
 
+            $groups = $this->membership->lock($order->userId, array_map(static fn (Product $product): string => (string) $product->group, $products));
             $granted = $existing = 0;
-            $joined = false;
 
             foreach ($products as $product) {
-                $added = $product->group !== null && $this->groups->join($order->userId, $product->group);
-                $joined = $joined || $added;
-
-                if ($this->entitlements->grantOrder($order, $product, (string) $product->group, $added)) {
+                if ($this->entitlements->grantOrder($order, $product, (string) $product->group)) {
                     $granted++;
                 } else {
                     $existing++;
                 }
             }
 
+            // Derived, so a re-run also repairs a membership that is missing.
+            $changed = false;
+
+            foreach ($groups as $group) {
+                $changed = $this->membership->sync($order->userId, $group) || $changed;
+            }
+
+            if ($changed) {
+                $this->revisions->bump($order->userId);
+            }
+
             $this->orders->markGranted($order);
 
-            return [$granted, $existing, $joined];
+            return [$granted, $existing];
         });
 
-        if ($outcome === null) {
-            return GrantReport::skipped(self::REVOKED_EARLIER);
-        }
-
-        [$granted, $existing, $joined] = $outcome;
-
-        if ($joined) {
-            $this->revisions->bump($order->userId);
-        }
-
-        return new GrantReport($granted, $existing);
+        return $outcome === null ? GrantReport::skipped(self::REVOKED_EARLIER) : new GrantReport(...$outcome);
     }
 
     private function revoke(string $source, string $orderId, string $environment, int $userId, string $reason): GrantReport
     {
-        $changed = $this->db->transaction(function () use ($source, $orderId, $environment, $userId, $reason): array {
+        $revoked = $this->db->transaction(function () use ($source, $orderId, $environment, $userId, $reason): int {
             $this->orders->lock($source, $orderId, $environment, $userId);
+            $groups = [];
+
+            // Every group the order ever needed, also of rows revoked before: a re-run repairs the membership.
+            foreach ($this->entitlements->orderGroups($source, $orderId, $environment) as [$user, $group]) {
+                $groups[$user][] = $group;
+            }
+
+            ksort($groups);
+            $locked = [];
+
+            foreach ($groups as $user => $names) {
+                $locked[$user] = $this->membership->lock($user, $names, false);
+            }
+
             $rows = $this->entitlements->revokeOrder($source, $orderId, $environment, $reason);
             $this->orders->markRevoked($source, $orderId, $environment, $userId ?: (int) ($rows[0]->user_id ?? 0), $reason);
-            $left = [];
 
-            foreach ($rows as $row) {
-                $group = (string) $row->group_name;
+            foreach ($locked as $user => $names) {
+                $changed = false;
 
                 // Only a membership this package added, and only when no other right still needs it.
-                if ($group !== '' && !$this->entitlements->groupHeld((int) $row->user_id, $group)
-                    && $this->entitlements->groupAdded((int) $row->user_id, $group)) {
-                    $this->groups->leave((int) $row->user_id, $group);
-                    // The membership is gone: one the user gets back elsewhere (an admin) is not the package's.
-                    $this->entitlements->releaseGroup((int) $row->user_id, $group);
-                    $left[(int) $row->user_id] = true;
+                foreach ($names as $group) {
+                    $changed = $this->membership->sync($user, $group) || $changed;
+                }
+
+                if ($changed) {
+                    $this->revisions->bump($user);
                 }
             }
 
-            return [count($rows), array_keys($left)];
+            return count($rows);
         });
 
-        foreach ($changed[1] as $user) {
-            $this->revisions->bump($user);
-        }
-
-        return $changed[0] > 0 ? new GrantReport(revoked: $changed[0]) : GrantReport::skipped('nothing_to_revoke');
+        return $revoked > 0 ? new GrantReport(revoked: $revoked) : GrantReport::skipped('nothing_to_revoke');
     }
 
     private function reasonOf(PurchaseOrder $order): string

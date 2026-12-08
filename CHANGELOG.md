@@ -24,6 +24,9 @@ All notable changes to this package are recorded here. The format follows
 - Grants and revokes of one order are serialised on its `paywall_orders` row, so a revoke that wins a race stays
   final; rights, revocations, credits and consents are kept apart per environment; the package releases a course
   membership it removed, so one an admin gives later is never taken.
+- Course memberships are derived from active rights under a (user, group) row lock (`paywall_locks`), taken after the
+  order or spend lock and sorted by group id; the access revision is raised in the same transaction, and any re-run
+  repairs a membership that does not match. Credit spends are serialised per user and product across environments.
 - The credit form carries the package's own session token: the core checks CSRF only for manager sessions. Snippets,
   routes and checkout hooks fail closed and quietly (empty output, 403, generic refusal) before the migration or with
   a broken configuration.

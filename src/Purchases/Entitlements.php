@@ -27,8 +27,11 @@ final class Entitlements
         return $this->environments;
     }
 
-    /** @return bool whether a new row was written; never for an environment that is not configured */
-    public function grantOrder(PurchaseOrder $order, Product $product, string $groupName, bool $groupAdded): bool
+    /**
+     * @return bool whether a new row was written; never for an environment that is not configured.
+     * `group_added` is set later by CourseMembership, when the membership is actually added.
+     */
+    public function grantOrder(PurchaseOrder $order, Product $product, string $groupName, bool $groupAdded = false): bool
     {
         if (!in_array($order->environment, $this->environments, true)) {
             return false;
@@ -47,7 +50,7 @@ final class Entitlements
     }
 
     /** @return bool whether a new row was written; false when the user already has a credit row for the SKU */
-    public function grantCredit(int $userId, Product $product, int $grantId, string $environment, string $groupName, bool $groupAdded): bool
+    public function grantCredit(int $userId, Product $product, int $grantId, string $environment, string $groupName, bool $groupAdded = false): bool
     {
         if (!in_array($environment, $this->environments, true)) {
             return false;
@@ -74,7 +77,7 @@ final class Entitlements
     public function revokeOrder(string $source, string $orderId, string $environment, string $reason): array
     {
         $rows = $this->db->table(self::TABLE)->where('origin', self::ORDER)->where('order_source', $source)
-            ->where('order_id', $orderId)->where('environment', $environment)->whereNull('revoked_at')->get()->all();
+            ->where('order_id', $orderId)->where('environment', $environment)->whereNull('revoked_at')->lockForUpdate()->get()->all();
 
         if ($rows !== []) {
             $this->db->table(self::TABLE)->whereIn('id', array_map(static fn ($row) => (int) $row->id, $rows))->whereNull('revoked_at')
@@ -84,9 +87,16 @@ final class Entitlements
         return $rows;
     }
 
-    public function has(int $userId, string $sku): bool
+    /** @param bool $forUpdate a locking read: the latest committed rows, inside a transaction */
+    public function has(int $userId, string $sku, bool $forUpdate = false): bool
     {
-        return $userId > 0 && $this->active()->where('user_id', $userId)->where('sku', strtoupper($sku))->exists();
+        if ($userId <= 0) {
+            return false;
+        }
+
+        $query = $this->active()->where('user_id', $userId)->where('sku', strtoupper($sku));
+
+        return ($forUpdate ? $query->lockForUpdate() : $query)->exists();
     }
 
     /** @return list<string> SKUs with an active row, in the order first granted */
@@ -105,10 +115,28 @@ final class Entitlements
         return array_values(array_unique(array_map('strval', $query->orderBy('id')->pluck('sku')->all())));
     }
 
-    /** Whether another active row of the user still needs the group. */
+    /**
+     * Users and groups of every order row of an order in one environment, revoked or not.
+     *
+     * @return list<array{0: int, 1: string}>
+     */
+    public function orderGroups(string $source, string $orderId, string $environment): array
+    {
+        return array_map(static fn ($row): array => [(int) $row->user_id, (string) $row->group_name], $this->db->table(self::TABLE)
+            ->where('origin', self::ORDER)->where('order_source', $source)->where('order_id', $orderId)->where('environment', $environment)
+            ->where('group_name', '!=', '')->distinct()->get(['user_id', 'group_name'])->all());
+    }
+
+    /** Whether an active row of the user needs the group (a locking read, for CourseMembership). */
     public function groupHeld(int $userId, string $groupName): bool
     {
-        return $this->active()->where('user_id', $userId)->where('group_name', $groupName)->exists();
+        return $this->active()->where('user_id', $userId)->where('group_name', $groupName)->lockForUpdate()->exists();
+    }
+
+    /** The package added the membership for the user's active rows that need it. */
+    public function claimGroup(int $userId, string $groupName): void
+    {
+        $this->active()->where('user_id', $userId)->where('group_name', $groupName)->update(['group_added' => true]);
     }
 
     /**
@@ -117,7 +145,8 @@ final class Entitlements
      */
     public function groupAdded(int $userId, string $groupName): bool
     {
-        return $this->db->table(self::TABLE)->where('user_id', $userId)->where('group_name', $groupName)->where('group_added', true)->exists();
+        return $this->db->table(self::TABLE)->where('user_id', $userId)->where('group_name', $groupName)->where('group_added', true)
+            ->lockForUpdate()->exists();
     }
 
     /** The package removed the membership: no row of the user owns it any more. */
