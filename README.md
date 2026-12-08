@@ -10,7 +10,9 @@ ads for the lowest level and output that is safe to cache.
   or lost anywhere (a worker, a bulk delete, raw SQL) counts on the next request. The core fires that event before it
   checks access to cached and uncached documents. Neither the core nor UserManager is patched.
 - **Teaser.** A public document whose `access_level` TV asks for a higher level shows the first paragraphs (or the
-  introtext) and an upgrade block. The full text is never in the HTML of a reader without the level.
+  introtext) and an upgrade block. The full text is never in the HTML of a reader without the level. Only visible
+  paragraphs count: comments, `<script>`, `<style>`, `<template>`, `<noscript>` and anything inside a `hidden` or
+  `aria-hidden="true"` element are skipped.
 - **Upsell page.** `[!aPaywallUpsell!]` on the `unauthorized_page` names the refused private document and the level it
   needs.
 - **House ads.** A slot renders a local chunk, picture or text for readers below `hide_from`, and no markup at all from

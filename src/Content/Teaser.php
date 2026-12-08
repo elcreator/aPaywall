@@ -2,6 +2,10 @@
 
 namespace Elcreator\aPaywall\Content;
 
+use DOMDocument;
+use DOMElement;
+use DOMNode;
+use DOMXPath;
 use Elcreator\aPaywall\Support\Text;
 
 /** The part of a locked text that may be shown. Never more than asked for. */
@@ -23,18 +27,64 @@ final class Teaser
         };
     }
 
-    /** The first `$count` `<p>` elements; without any, the start of the plain text. */
+    /** Elements whose content is never visible text. */
+    private const INVISIBLE = ['script', 'style', 'template', 'noscript'];
+
+    /**
+     * The first `$count` visible `<p>` elements; without any, the start of the plain text. Comments,
+     * scripts, styles, templates and anything inside a `hidden` or `aria-hidden="true"` element are
+     * never part of it.
+     */
     public static function paragraphs(string $html, int $count): string
     {
         if ($count <= 0 || trim($html) === '') {
             return '';
         }
 
-        if (preg_match_all('~<p\b[^>]*>.*?</p>~is', $html, $matches) && $matches[0] !== []) {
-            return implode("\n", array_slice($matches[0], 0, $count));
+        $doc = new DOMDocument();
+        $previous = libxml_use_internal_errors(true);
+
+        try {
+            // The meta tag makes libxml read the fragment as UTF-8 instead of Latin-1.
+            $doc->loadHTML(
+                '<!DOCTYPE html><html><head><meta charset="utf-8"></head><body>' . $html . '</body></html>',
+                LIBXML_NONET | LIBXML_COMPACT,
+            );
+        } finally {
+            libxml_clear_errors();
+            libxml_use_internal_errors($previous);
         }
 
-        $plain = trim((string) preg_replace('/\s+/u', ' ', strip_tags($html)));
+        $body = $doc->getElementsByTagName('body')->item(0);
+
+        if (!$body instanceof DOMElement) {
+            return '';
+        }
+
+        $xpath = new DOMXPath($doc);
+        $invisible = './/comment() | ' . implode(' | ', array_map(static fn (string $tag): string => './/' . $tag, self::INVISIBLE))
+            . ' | .//*[@hidden] | .//*[translate(@aria-hidden, "TRUE", "true") = "true"]';
+
+        foreach (iterator_to_array($xpath->query($invisible, $body) ?: []) as $node) {
+            /** @var DOMNode $node */
+            $node->parentNode?->removeChild($node);
+        }
+
+        $kept = [];
+
+        foreach ($body->getElementsByTagName('p') as $paragraph) {
+            $kept[] = (string) $doc->saveHTML($paragraph);
+
+            if (count($kept) === $count) {
+                break;
+            }
+        }
+
+        if ($kept !== []) {
+            return implode("\n", $kept);
+        }
+
+        $plain = trim((string) preg_replace('/\s+/u', ' ', $body->textContent));
 
         if ($plain === '') {
             return '';

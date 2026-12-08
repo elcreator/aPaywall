@@ -136,10 +136,34 @@ it('refuses a cached call even when the page cache is kept per level', function 
 it('cuts teasers at paragraphs and never past the limit', function () {
     expect(Teaser::paragraphs(pwArticle(), 2))->toBe("<p>First paragraph, open to all.</p>\n<p>Second paragraph, still a teaser.</p>")
         ->and(Teaser::paragraphs(pwArticle(), 0))->toBe('')
-        ->and(Teaser::paragraphs('<P class="x">One</P><p>Two</p>', 1))->toBe('<P class="x">One</P>')
+        ->and(Teaser::paragraphs('<P class="x">One</P><p>Two</p>', 1))->toBe('<p class="x">One</p>')
         ->and(Teaser::paragraphs('<div>' . str_repeat('word ', 100) . '</div>', 2))->toStartWith('<p>word word')->toEndWith('…</p>')
         ->and(mb_strlen(strip_tags(Teaser::paragraphs(str_repeat('word ', 100), 1))))->toBeLessThanOrEqual(Teaser::PLAIN_LIMIT + 1)
         ->and(Teaser::introtext("Line <one>\nLine two"))->toBe("Line <one>\nLine two")
         ->and(Teaser::introtext("Line & one\nLine two"))->toBe("<p>Line &amp; one<br>\nLine two</p>")
         ->and(Teaser::introtext(''))->toBe('');
+});
+
+it('builds teasers from visible paragraphs only', function () {
+    $html = '<!-- <p>COMMENTED-SECRET</p> -->'
+        . '<script>var s = "<p>SCRIPT-SECRET</p>";</script>'
+        . '<style>p::after { content: "STYLE-SECRET"; }</style>'
+        . '<template><p>TEMPLATE-SECRET</p></template>'
+        . '<div hidden><p>HIDDEN-SECRET</p></div>'
+        . '<p aria-hidden="true">ARIA-SECRET</p>'
+        . '<p>Первый абзац — «привет», naïve café 🙂.</p>'
+        . '<p>Second &amp; visible.</p>'
+        . '<p>Third.</p>';
+    $teaser = Teaser::paragraphs($html, 2);
+
+    expect($teaser)->toBe("<p>Первый абзац — «привет», naïve café 🙂.</p>\n<p>Second &amp; visible.</p>");
+
+    foreach (['COMMENTED', 'SCRIPT', 'STYLE', 'TEMPLATE', 'HIDDEN', 'ARIA'] as $secret) {
+        expect($teaser)->not->toContain($secret . '-SECRET');
+    }
+
+    // Without visible paragraphs the plain-text fallback skips the same parts.
+    $plain = Teaser::paragraphs('<!-- <p>COMMENTED-SECRET</p> --><script>SCRIPT-SECRET</script><div>Žluťoučký kůň</div>', 1);
+
+    expect($plain)->toBe('<p>Žluťoučký kůň</p>');
 });
