@@ -120,7 +120,7 @@ it('registers and boots on the container, adding the snippets and listeners', fu
     $provider->register();
     $provider->boot();
 
-    expect(array_keys(PaywallTestCore::$snippets))->toBe(['aPaywallContent', 'aPaywallUpsell', 'aPaywallAds', 'aPaywallLock', 'aPaywallLevel'])
+    expect(array_keys(PaywallTestCore::$snippets))->toBe(['aPaywallContent', 'aPaywallUpsell', 'aPaywallAds', 'aPaywallLock', 'aPaywallLevel', 'aPaywallDownloads', 'aPaywallWithdrawal'])
         ->and(config('cms.settings.aPaywall.tv'))->toBe('access_level')
         ->and(config('cms.settings.aPaywall.levels'))->toHaveCount(3)
         ->and($app->make(Site::class))->toBe(PwState::$site)

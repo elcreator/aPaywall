@@ -37,4 +37,13 @@ interface Site
     public function disableConditional(): void;
 
     public function logWarning(string $message): void;
+
+    /** A path of the package's routes (`paywall/download/...`) under the site's base URL. */
+    public function routeUrl(string $path): string;
+
+    /** The path and query of the current request. */
+    public function requestUri(): string;
+
+    /** The session's CSRF token for forms posting to the package's routes; '' when there is none. */
+    public function csrfToken(): string;
 }

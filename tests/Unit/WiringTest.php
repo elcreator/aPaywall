@@ -32,7 +32,7 @@ it('registers the snippets and answers with the reader level', function (array $
     $snippets = aPaywallServiceProvider::snippets(PwState::$app);
     $levels = Levels::fromConfig($config);
 
-    expect(array_keys($snippets))->toBe(['aPaywallContent', 'aPaywallUpsell', 'aPaywallAds', 'aPaywallLock', 'aPaywallLevel'])
+    expect(array_keys($snippets))->toBe(['aPaywallContent', 'aPaywallUpsell', 'aPaywallAds', 'aPaywallLock', 'aPaywallLevel', 'aPaywallDownloads', 'aPaywallWithdrawal'])
         ->and($snippets['aPaywallLevel']([]))->toBe($levels->lowest()->code)
         ->and($snippets['aPaywallLevel'](['field' => 'label']))->toBe($levels->lowest()->label)
         ->and($snippets['aPaywallAds'](['slot' => 'top']))->toContain('data-ad-slot="top"')
@@ -46,8 +46,13 @@ it('renders nothing from any snippet when the levels are misconfigured', functio
     pwBoot([['code' => 'basic', 'rank' => 0], ['code' => 'pro', 'rank' => 0]]);
     PwState::$site->document = ['id' => 1, 'content' => 'SECRET-BODY-MARKER'];
 
+    PwState::$site->userId = pwUser();
+
     foreach (aPaywallServiceProvider::snippets(PwState::$app) as $name => $snippet) {
-        expect($snippet(['slot' => 'top', 'id' => 1]))->toBe('', $name);
+        // The waiver checkbox reads no level: the same markup for everyone.
+        if ($name !== 'aPaywallWithdrawal') {
+            expect($snippet(['slot' => 'top', 'id' => 1, 'credit' => '1']))->toBe('', $name);
+        }
     }
 
     expect(PwState::$site->warnings[0])->toContain('rank 0 is used by more than one level');

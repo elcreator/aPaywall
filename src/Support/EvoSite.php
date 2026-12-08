@@ -107,4 +107,27 @@ final class EvoSite implements Site
     {
         evo()->logEvent(0, 2, htmlspecialchars($message, ENT_QUOTES, 'UTF-8'), 'aPaywall');
     }
+
+    public function routeUrl(string $path): string
+    {
+        $base = (string) evo()->getConfig('base_url', defined('MODX_BASE_URL') ? MODX_BASE_URL : '/');
+
+        return '/' . trim($base, '/') . (trim($base, '/') === '' ? '' : '/') . ltrim($path, '/');
+    }
+
+    public function requestUri(): string
+    {
+        $uri = $_SERVER['REQUEST_URI'] ?? '/';
+
+        return is_string($uri) && str_starts_with($uri, '/') && !str_starts_with($uri, '//') ? $uri : '/';
+    }
+
+    public function csrfToken(): string
+    {
+        try {
+            return function_exists('csrf_token') ? (string) csrf_token() : '';
+        } catch (\Throwable) {
+            return '';
+        }
+    }
 }

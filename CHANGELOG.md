@@ -7,6 +7,22 @@ All notable changes to this package are recorded here. The format follows
 
 ### Added
 
+- One-off products from configuration (`products`): files, a course user group, credit eligibility and an optional
+  level that downloads without buying, validated as a whole (also by `apaywall:check`).
+- aFina consumer per environment granting the products of fully paid orders and revoking them for good on refund,
+  cancellation or deletion, reading the order again on every event (`PaymentCaptured`, `PaymentRefunded`, order
+  events); course groups joined and left row by row with the access revision raised.
+- Signed, expiring download links and `GET paywall/download/{token}`, which refreshes the session groups and checks
+  the right on every request; files outside the web root, in a directory, on a filesystem disk or in a bound store.
+- Download credits per user and period from `AllowanceGranted` (contract v1), lapsing at the period end, spent
+  atomically with `POST paywall/credit`; products got with a credit survive refunds.
+- Snippets `aPaywallDownloads` (account and thank-you pages, credit offers) and `aPaywallWithdrawal`, and sCommerce
+  checkout hooks requiring and storing the right of withdrawal waiver (`withdrawal.period_days`, `text_version`).
+
+## [0.1.0] - 2026-12-08
+
+### Added
+
 - Access levels from configuration: any number, any codes, ordered by unique ranks, each level above the lowest granted
   by EVO user groups. The configuration is validated (codes, ranks, groups) with every problem reported; the
   `apaywall:check` command also checks that the groups exist.

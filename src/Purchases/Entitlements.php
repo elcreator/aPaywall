@@ -1,0 +1,110 @@
+<?php
+
+namespace Elcreator\aPaywall\Purchases;
+
+use Illuminate\Database\ConnectionInterface;
+
+/**
+ * Product rights, one row per origin: an order line (`order`) or a spent credit (`credit`). A right
+ * holds while any of its rows is active. Order events touch only `order` rows; a revoked row stays
+ * revoked (inserting the same key again is ignored).
+ */
+final class Entitlements
+{
+    public const TABLE = 'paywall_entitlements';
+    public const ORDER = 'order';
+    public const CREDIT = 'credit';
+
+    public function __construct(private readonly ConnectionInterface $db)
+    {
+    }
+
+    /** @return bool whether a new row was written */
+    public function grantOrder(PurchaseOrder $order, Product $product, string $groupName, bool $groupAdded): bool
+    {
+        return $this->insert([
+            'user_id' => $order->userId,
+            'sku' => $product->sku,
+            'origin' => self::ORDER,
+            'order_source' => $order->source,
+            'order_id' => $order->id,
+            'environment' => $order->environment,
+            'group_name' => $groupName,
+            'group_added' => $groupAdded,
+        ]);
+    }
+
+    /** @return bool whether a new row was written; false when the user already has a credit row for the SKU */
+    public function grantCredit(int $userId, Product $product, int $grantId, string $environment, string $groupName, bool $groupAdded): bool
+    {
+        return $this->insert([
+            'user_id' => $userId,
+            'sku' => $product->sku,
+            'origin' => self::CREDIT,
+            'order_source' => '',
+            'order_id' => '',
+            'environment' => $environment,
+            'credit_grant_id' => $grantId,
+            'group_name' => $groupName,
+            'group_added' => $groupAdded,
+        ]);
+    }
+
+    /**
+     * Revokes the active order rows of an order.
+     *
+     * @return list<object> the rows revoked now
+     */
+    public function revokeOrder(string $source, string $orderId, string $reason): array
+    {
+        $rows = $this->db->table(self::TABLE)->where('origin', self::ORDER)->where('order_source', $source)
+            ->where('order_id', $orderId)->whereNull('revoked_at')->get()->all();
+
+        if ($rows !== []) {
+            $this->db->table(self::TABLE)->whereIn('id', array_map(static fn ($row) => (int) $row->id, $rows))->whereNull('revoked_at')
+                ->update(['revoked_at' => date('Y-m-d H:i:s'), 'revoke_reason' => substr($reason, 0, 32)]);
+        }
+
+        return $rows;
+    }
+
+    public function has(int $userId, string $sku): bool
+    {
+        return $userId > 0 && $this->db->table(self::TABLE)->where('user_id', $userId)->where('sku', strtoupper($sku))
+            ->whereNull('revoked_at')->exists();
+    }
+
+    /** @return list<string> SKUs with an active row, in the order first granted */
+    public function activeSkus(int $userId, ?string $orderSource = null, ?string $orderId = null): array
+    {
+        if ($userId <= 0) {
+            return [];
+        }
+
+        $query = $this->db->table(self::TABLE)->where('user_id', $userId)->whereNull('revoked_at');
+
+        if ($orderId !== null) {
+            $query->where('origin', self::ORDER)->where('order_source', (string) $orderSource)->where('order_id', $orderId);
+        }
+
+        return array_values(array_unique(array_map('strval', $query->orderBy('id')->pluck('sku')->all())));
+    }
+
+    /** Whether another active row of the user still needs the group. */
+    public function groupHeld(int $userId, string $groupName): bool
+    {
+        return $this->db->table(self::TABLE)->where('user_id', $userId)->where('group_name', $groupName)->whereNull('revoked_at')->exists();
+    }
+
+    /** Whether a right of the user (active or not) added the membership, i.e. the user did not have it before. */
+    public function groupAdded(int $userId, string $groupName): bool
+    {
+        return $this->db->table(self::TABLE)->where('user_id', $userId)->where('group_name', $groupName)->where('group_added', true)->exists();
+    }
+
+    /** @param array<string, mixed> $values */
+    private function insert(array $values): bool
+    {
+        return $this->db->table(self::TABLE)->insertOrIgnore($values + ['granted_at' => date('Y-m-d H:i:s')]) > 0;
+    }
+}

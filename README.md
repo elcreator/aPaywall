@@ -1,7 +1,8 @@
 # aPaywall
 
 Access levels for Evolution CMS 3.5 on top of its own user and document groups. It provides server-side teasers, house
-ads for the lowest level and output that is safe to cache.
+ads for the lowest level and output that is safe to cache. It also handles one-off digital products: rights granted by
+paid shop orders, signed downloads and download credits.
 
 - **Levels.** Any number of levels, with any codes, are ordered by rank in the configuration. Each level above the lowest
   is granted by an EVO user group. The lowest level is everyone's: visitors and readers without a level group.
@@ -21,8 +22,15 @@ ads for the lowest level and output that is safe to cache.
   (`no-store` kept when set; any `max-age`, `s-maxage`, `immutable` dropped) and `Vary: Cookie`, and the core does not
   answer them with 304. With `cache_type = 2`, whether the reader is signed in, their level and a hash of their document
   groups become part of the page cache key.
+- **One-off products.** A fully paid shop order grants its buyer the products configured for its SKUs: files to
+  download, and an EVO user group for a course bought on its own. A refund, cancellation or deletion takes them back
+  for good. This needs aFina; with sCommerce the checkout asks for the right of withdrawal waiver.
+- **Downloads.** Files live outside the web root. Links are signed and expire, and every request checks the signed-in
+  user's right in the database. Any refusal answers the same 403.
+- **Download credits.** A subscription package grants credits per period (`AllowanceGranted`). A credit buys any
+  product marked `credit` for good; unused credits lapse at the end of their period.
 
-Requirements: PHP 8.3+ and Evolution CMS 3.5.9+.
+Requirements: PHP 8.3+ and Evolution CMS 3.5.9+. Products need aFina 0.1.5+; the checkout waiver needs sCommerce.
 
 ## Setup
 
@@ -55,6 +63,8 @@ Always call them uncached, so a cached page never carries one reader's variant t
 | `[!aPaywallUpsell!]` | the upgrade block for the page refused with 401 (`refurl`) |
 | `[!aPaywallLock? &id=`[+id+]`!]` | a lock mark for a listing row the reader cannot open |
 | `[!aPaywallLevel!]` | the reader's level code (`&field=`label`` for its label) |
+| `[!aPaywallDownloads!]` | the reader's downloads with fresh links. `&order=`<id>`` (thank-you page): only what that order granted; `&credit=`1``: the credit balance and a "Get with credit" button per product |
+| `[!aPaywallWithdrawal!]` | the right of withdrawal waiver checkbox for the checkout form (the same for everyone) |
 
 In Blade and Latte (aLatteX), `paywall()` returns the service. Examples: `{paywall()->level()}`,
 `{paywall()->allows('plus')}`, `{paywall()->locked($id)}`, and `{paywall()->listing($rows)}`, which adds
@@ -84,13 +94,66 @@ the reader's document groups (read from the database). A reader who has the leve
 open the document is locked too, labelled "Restricted": no upgrade would open it. A reader below the level sees the
 level's label.
 
+## One-off products, downloads and credits
+
+List the products by SKU (the shop line's SKU or product SKU, any case) under `products`:
+
+```php
+'products' => [
+    'PACK-GOLDEN-HOUR' => ['label' => 'Golden hour presets', 'files' => ['zip' => 'packs/golden-hour.zip'], 'credit' => true, 'level' => 'gold'],
+    'COURSE-NIGHT' => ['label' => 'Night photography', 'group' => 'Course: Night photography'],
+],
+```
+
+- `files` maps a file key to a path in the download store: `core/storage/app/paywall` by default, `downloads.root`
+  for another directory, `downloads.disk` for a Laravel filesystem disk (an aMount mount, S3). You can also bind your
+  own `Elcreator\aPaywall\Downloads\FileStore`.
+- `group` is the EVO user group a buyer joins, e.g. the group that reads one course's lessons. It must not be a level
+  group: a refund removes the membership (only one the package added, and only when no other right still needs it).
+- `credit` lets a download credit buy the product. `level` lets readers at that level or above download it without
+  buying, for as long as they have the level.
+
+`php artisan apaywall:check` validates `products` too, including that the groups exist.
+
+**Grants.** With aFina installed, a consumer per environment in `orders.environments` (`apaywall/<env>/entitlements.v1`)
+reads `PaymentCaptured`, `PaymentRefunded` and aFina's order events. Each event only names an order: the order is read
+again from the shop and its rights follow its state. Paid in full (`orders.paid_statuses`) grants. Cancelled, deleted,
+returned or refunded (`orders.revoke_statuses`, `orders.revoke_payment_statuses`) revokes. A `PaymentRefunded` revokes
+even before the shop records the refund. A revoked order never grants again, so a late "paid" event cannot bring its
+rights back. A guest order grants nothing, so the checkout asks guests to sign in before they buy digital content.
+Duplicate events change nothing. The consumer installs its own minimisation policy unless you configured one for its
+id.
+
+**Downloads.** `GET paywall/download/{token}` serves a file. The token names the user, the SKU and a file key (never a
+path), and is valid for `downloads.link_minutes`. The route refreshes the session's groups, needs the same signed-in
+user, and checks the right in the database on every request. Responses are `private, no-store`. The signing key is
+`downloads.key` (`APAYWALL_DOWNLOAD_KEY`, 32 bytes as base64 or hex), or a key generated once and kept in the
+database.
+
+**Credits.** A consumer of `AllowanceGranted` (`apaywall/<env>/credits.v1`) adds credits of the `credits.allowance`
+kind once per `allowance_id`. Contract v1 (`Elcreator\aPaywall\Credits\AllowanceContract`): the aFina envelope with
+event type `AllowanceGranted`, schema 1 and entity `subscription`. The payload holds `allowance_id`, `environment`,
+`local_user_id` (digits), `allowance`, `quantity` (1-1000), `period_start` and `period_end` (RFC 3339), plus the
+optional `subscription_id` and `plan_ref`. `POST paywall/credit` (`sku`, `return`, CSRF via the `web` middleware)
+spends the credit that lapses first. A product the reader can already have costs nothing. A refund of an order never
+touches a product got with a credit and gives no credit back. `Credits::grant()` is the same entry point for code
+without aFina.
+
+**Right of withdrawal.** Put `[!aPaywallWithdrawal!]` in the sCommerce checkout form. When the order holds a product,
+sCommerce requires the box (`sCommerce.CheckoutValidationRules`), and `sCommerce.BeforeOrderCreate` checks it again
+for every checkout path. The consent is stored in `meta.apaywall.withdrawal` and, once the order exists, in
+`paywall_withdrawal_consents`: time, `withdrawal.text_version`, `withdrawal.period_days` (default 14) and the SKUs.
+Raise `text_version` whenever you change the text. sCommerce is not patched.
+
 ## Tests
 
 ```sh
 EVO_CORE_PATH_TEST=/path/to/evolution/core php /path/to/evolution/core/vendor/pestphp/pest/bin/pest --no-coverage
 ```
 
-The suite runs against a five-level and a two-level configuration with codes other than those of the example.
+The suite runs against a five-level and a two-level configuration with codes other than those of the example. The
+aFina consumers are tested against the aFina source from `AFINA_PATH_TEST` (or a sibling `aFina/` checkout). Without
+it, those tests are skipped; `APAYWALL_REQUIRE_AFINA=1` turns a missing source into an error.
 
 ## License
 

@@ -14,13 +14,39 @@ use Elcreator\aPaywall\Console\TvCommand;
 use Elcreator\aPaywall\Content\ContentGate;
 use Elcreator\aPaywall\Content\RefusedPage;
 use Elcreator\aPaywall\Content\Upsell;
+use Elcreator\aPaywall\Credits\Credits;
+use Elcreator\aPaywall\Downloads\DiskFileStore;
+use Elcreator\aPaywall\Downloads\DownloadKey;
+use Elcreator\aPaywall\Downloads\Downloads;
+use Elcreator\aPaywall\Downloads\DownloadsBlock;
+use Elcreator\aPaywall\Downloads\FileStore;
+use Elcreator\aPaywall\Downloads\LinkSigner;
+use Elcreator\aPaywall\Downloads\LocalFileStore;
+use Elcreator\aPaywall\Http\CreditController;
+use Elcreator\aPaywall\Http\DownloadController;
+use Elcreator\aPaywall\Integration\Afina\AllowanceSubscriber;
+use Elcreator\aPaywall\Integration\Afina\EntitlementSubscriber;
+use Elcreator\aPaywall\Integration\Afina\OrderLoader;
 use Elcreator\aPaywall\Levels\InvalidLevelConfig;
 use Elcreator\aPaywall\Levels\Levels;
+use Elcreator\aPaywall\Purchases\Catalog;
+use Elcreator\aPaywall\Purchases\CourseGroups;
+use Elcreator\aPaywall\Purchases\Entitlements;
+use Elcreator\aPaywall\Purchases\InvalidProductConfig;
+use Elcreator\aPaywall\Purchases\OrderPolicy;
+use Elcreator\aPaywall\Purchases\PurchaseOrders;
+use Elcreator\aPaywall\Purchases\PurchaseReconciler;
+use Elcreator\aPaywall\Purchases\Rights;
 use Elcreator\aPaywall\Support\EvoSite;
 use Elcreator\aPaywall\Support\Site;
 use Elcreator\aPaywall\Support\TvSync;
+use Elcreator\aPaywall\Withdrawal\CheckoutGuard;
+use Elcreator\aPaywall\Withdrawal\Consents;
+use Elcreator\aPaywall\Withdrawal\WaiverField;
+use Elcreator\aPaywall\Withdrawal\WithdrawalSettings;
 use EvolutionCMS\ServiceProvider;
 use Illuminate\Contracts\Container\Container;
+use Illuminate\Contracts\Events\Dispatcher;
 
 /**
  * Access levels on EVO user groups, the session refresh, teaser, upsell, house ads and cache
@@ -30,7 +56,13 @@ use Illuminate\Contracts\Container\Container;
  * - `aPaywallUpsell`   the upsell block of the `unauthorized_page`;
  * - `aPaywallAds`      a house ad below `hide_from`, nothing from it on;
  * - `aPaywallLock`     a lock mark for a document in a listing (`&id`);
- * - `aPaywallLevel`    the reader's level code, or its label with `&field=`label``.
+ * - `aPaywallLevel`    the reader's level code, or its label with `&field=`label``;
+ * - `aPaywallDownloads` the reader's downloads (`&order`, `&credit=1`);
+ * - `aPaywallWithdrawal` the right of withdrawal waiver checkbox for the checkout form.
+ *
+ * One-off products: an aFina consumer per environment grants them for paid orders (when aFina is
+ * installed), sCommerce checkout hooks ask for the waiver, and two routes serve downloads and
+ * credit spends.
  */
 class aPaywallServiceProvider extends ServiceProvider
 {
@@ -45,6 +77,8 @@ class aPaywallServiceProvider extends ServiceProvider
         self::bind($this->app);
 
         $this->commands([CheckCommand::class, TvCommand::class, BumpCommand::class]);
+
+        self::subscribe($this->app);
     }
 
     public function boot(): void
@@ -53,7 +87,64 @@ class aPaywallServiceProvider extends ServiceProvider
         $this->loadTranslationsFrom(dirname(__DIR__) . '/lang', self::NAME);
 
         Listeners::register($this->app['events'], $this->app);
+        self::listenToShop($this->app['events'], $this->app);
         $this->registerSnippets();
+
+        if ($this->app->bound('router')) {
+            $this->loadRoutesFrom(dirname(__DIR__) . '/routes/web.php');
+        }
+    }
+
+    /**
+     * aFina consumers for the configured environments, once aFina's registry exists: before the
+     * delivery worker reads the minimisation policy, never while the provider registers. Without
+     * aFina nothing is subscribed.
+     */
+    public static function subscribe(Container $app): void
+    {
+        if (!interface_exists('Elcreator\aFina\Delivery\EventSubscriberInterface')) {
+            return;
+        }
+
+        $registry = 'Elcreator\aFina\Events\SubscriptionRegistry';
+        $subscribe = static function ($registry, Container $app): void {
+            $settings = (array) $app['config']->get('cms.settings.' . self::NAME, []);
+            $policy = $app->make(OrderPolicy::class);
+
+            foreach ($policy->environments as $environment) {
+                (new EntitlementSubscriber($environment, $policy, new OrderLoader($app), static fn () => $app->make(PurchaseReconciler::class)))
+                    ->register($registry, $app['config']);
+                (new AllowanceSubscriber($environment, (string) ($settings['credits']['allowance'] ?? 'downloads'), static fn () => $app->make(Credits::class)))
+                    ->register($registry, $app['config']);
+            }
+        };
+
+        if ($app->resolved($registry)) {
+            $subscribe($app->make($registry), $app);
+        } else {
+            $app->afterResolving($registry, $subscribe);
+        }
+    }
+
+    /** sCommerce checkout hooks, by event name: sCommerce classes are never loaded. */
+    public static function listenToShop(Dispatcher $events, Container $app): void
+    {
+        $events->listen('sCommerce.CheckoutValidationRules', static function ($payload) use ($app): void {
+            if (is_array($payload)) {
+                $app->make(CheckoutGuard::class)->rules($payload);
+            }
+        });
+        // Refusals propagate on purpose: sCommerce answers them with the message and saves nothing.
+        $events->listen('sCommerce.BeforeOrderCreate', static function ($payload) use ($app): void {
+            if (is_array($payload)) {
+                $app->make(CheckoutGuard::class)->beforeCreate($payload);
+            }
+        });
+        $events->listen('sCommerce.OrderCreated', static function ($payload) use ($app): void {
+            if (is_array($payload)) {
+                $app->make(CheckoutGuard::class)->created($payload);
+            }
+        });
     }
 
     /** The services; also used by the tests with their own Site. */
@@ -116,6 +207,99 @@ class aPaywallServiceProvider extends ServiceProvider
             (string) ($settings()['pages']['pricing'] ?? ''),
         ));
         $app->singleton(TvSync::class, static fn ($app) => new TvSync($db($app)));
+
+        self::bindPurchases($app, $settings, $db);
+    }
+
+    /**
+     * @param \Closure(): array<string, mixed> $settings
+     * @param \Closure(Container): \Illuminate\Database\ConnectionInterface $db
+     */
+    private static function bindPurchases(Container $app, \Closure $settings, \Closure $db): void
+    {
+        $catalog = static fn () => $app->make(Catalog::class);
+
+        $app->singleton(Catalog::class, static fn ($app) => Catalog::fromConfig($settings()['products'] ?? null, $app->make(Levels::class)));
+        $app->singleton(OrderPolicy::class, static fn () => OrderPolicy::fromConfig((array) ($settings()['orders'] ?? [])));
+        $app->singleton(Entitlements::class, static fn ($app) => new Entitlements($db($app)));
+        $app->singleton(PurchaseOrders::class, static fn ($app) => new PurchaseOrders($db($app)));
+        $app->singleton(CourseGroups::class, static fn ($app) => new CourseGroups($db($app)));
+        $app->singleton(PurchaseReconciler::class, static fn ($app) => new PurchaseReconciler(
+            $db($app),
+            $catalog,
+            $app->make(OrderPolicy::class),
+            $app->make(Entitlements::class),
+            $app->make(PurchaseOrders::class),
+            $app->make(CourseGroups::class),
+            $app->make(AccessRevision::class),
+        ));
+        $app->singleton(Rights::class, static fn ($app) => new Rights(
+            $app->make(Entitlements::class),
+            static fn (string $level, int $userId): bool => $app->make(Paywall::class)->allows($level, $userId),
+        ));
+        $app->singleton(Credits::class, static fn ($app) => new Credits(
+            $db($app),
+            $catalog,
+            $app->make(Entitlements::class),
+            $app->make(Rights::class),
+            $app->make(CourseGroups::class),
+            $app->make(AccessRevision::class),
+        ));
+        $app->singleton(DownloadKey::class, static fn ($app) => new DownloadKey($db($app), (string) ($settings()['downloads']['key'] ?? '')));
+        $app->singleton(LinkSigner::class, static fn ($app) => new LinkSigner($app->make(DownloadKey::class)));
+
+        if (!$app->bound(FileStore::class)) {
+            $app->singleton(FileStore::class, static function ($app) use ($settings): FileStore {
+                $downloads = (array) ($settings()['downloads'] ?? []);
+                $disk = trim((string) ($downloads['disk'] ?? ''));
+
+                if ($disk !== '') {
+                    return new DiskFileStore(static fn () => $app->make('filesystem')->disk($disk));
+                }
+
+                $root = trim((string) ($downloads['root'] ?? ''));
+
+                return new LocalFileStore($root !== '' ? $root : (defined('EVO_STORAGE_PATH') ? EVO_STORAGE_PATH : dirname(__DIR__, 4) . '/storage/') . 'app/paywall');
+            });
+        }
+
+        $app->singleton(Downloads::class, static fn ($app) => new Downloads(
+            $catalog,
+            $app->make(Rights::class),
+            $app->make(Entitlements::class),
+            $app->make(LinkSigner::class),
+            (int) ($settings()['downloads']['link_minutes'] ?? 30),
+            static fn (string $token): string => $app->make(Site::class)->routeUrl('paywall/download/' . $token),
+        ));
+        $app->singleton(DownloadsBlock::class, static fn ($app) => new DownloadsBlock(
+            $app->make(Downloads::class),
+            $app->make(Credits::class),
+            $catalog,
+            $app->make(Rights::class),
+            $app->make(Site::class),
+            $app->make(CachePolicy::class),
+            $app->make(OrderPolicy::class)->source,
+        ));
+        $app->bind(DownloadController::class, static fn ($app) => new DownloadController(
+            $app->make(Downloads::class),
+            static fn () => $app->make(FileStore::class),
+            $app->make(SessionRefresher::class),
+            $app->make(Site::class),
+        ));
+        $app->bind(CreditController::class, static fn ($app) => new CreditController(
+            $app->make(Credits::class),
+            $app->make(SessionRefresher::class),
+            $app->make(Site::class),
+        ));
+        $app->singleton(WithdrawalSettings::class, static fn () => WithdrawalSettings::fromConfig((array) ($settings()['withdrawal'] ?? [])));
+        $app->singleton(Consents::class, static fn ($app) => new Consents($db($app)));
+        $app->singleton(CheckoutGuard::class, static fn ($app) => new CheckoutGuard(
+            $catalog,
+            $app->make(WithdrawalSettings::class),
+            $app->make(Consents::class),
+            $app->make(Site::class),
+        ));
+        $app->singleton(WaiverField::class, static fn ($app) => new WaiverField($app->make(WithdrawalSettings::class)));
     }
 
     /**
@@ -130,7 +314,7 @@ class aPaywallServiceProvider extends ServiceProvider
             return static function ($params = []) use ($render, $app): string {
                 try {
                     return $render(is_array($params) ? $params : []);
-                } catch (InvalidLevelConfig $e) {
+                } catch (InvalidLevelConfig|InvalidProductConfig $e) {
                     $app->make(Site::class)->logWarning($e->getMessage());
 
                     return '';
@@ -151,6 +335,8 @@ class aPaywallServiceProvider extends ServiceProvider
 
                 return htmlspecialchars(($p['field'] ?? 'code') === 'label' ? $level->label : $level->code, ENT_QUOTES, 'UTF-8');
             }),
+            'aPaywallDownloads' => $guard(static fn (array $p): string => $app->make(DownloadsBlock::class)->render($p)),
+            'aPaywallWithdrawal' => $guard(static fn (array $p): string => $app->make(WaiverField::class)->render()),
         ];
     }
 

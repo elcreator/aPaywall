@@ -88,4 +88,23 @@ final class FakeSite implements Site
     {
         $this->warnings[] = $message;
     }
+
+    public string $requestUri = '/account/';
+
+    public string $csrf = 'csrf-test-token';
+
+    public function routeUrl(string $path): string
+    {
+        return '/' . ltrim($path, '/');
+    }
+
+    public function requestUri(): string
+    {
+        return $this->requestUri;
+    }
+
+    public function csrfToken(): string
+    {
+        return $this->csrf;
+    }
 }
