@@ -47,6 +47,9 @@ Requirements: PHP 8.3+ and Evolution CMS 3.5.9+. Products need aFina 0.1.5+; the
 
    Give each higher level's user group read access to the document groups of every level below it
    (`membergroup_access`). `php artisan apaywall:check` validates the list against the EVO groups.
+
+   Your file is merged over `config/aPaywall.php` by top-level key only (Laravel's `mergeConfigFrom`): a key you set
+   replaces the default as a whole, so a site that overrides `ads.slots` has to restate `ads.hide_from` too.
 3. `php artisan apaywall:tv --template=3 --template=4` creates the `access_level` dropdown TV from the levels, or
    updates its options.
 4. Set `pages.pricing` and `pages.login` (document ids or site paths), and make your `unauthorized_page` call

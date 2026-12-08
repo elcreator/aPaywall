@@ -2,6 +2,7 @@
 
 namespace Elcreator\aPaywall;
 
+use Composer\InstalledVersions;
 use Elcreator\aPaywall\Access\AccessRevision;
 use Elcreator\aPaywall\Access\MembershipRepository;
 use Elcreator\aPaywall\Access\RequiredLevels;
@@ -72,7 +73,18 @@ class aPaywallServiceProvider extends ServiceProvider
 {
     /** Translation namespace, and the config key under `cms.settings`. */
     public const NAME = 'aPaywall';
-    public const VERSION = '0.1.0';
+    public const PACKAGE = 'elcreator/apaywall';
+
+    /** The installed version as composer reports it (tag or `dev-<branch>`); `dev` when not installed by composer. */
+    public static function version(): string
+    {
+        try {
+            return class_exists(InstalledVersions::class) && InstalledVersions::isInstalled(self::PACKAGE)
+                ? (string) InstalledVersions::getPrettyVersion(self::PACKAGE) : 'dev';
+        } catch (\Throwable) {
+            return 'dev';
+        }
+    }
 
     public function register(): void
     {

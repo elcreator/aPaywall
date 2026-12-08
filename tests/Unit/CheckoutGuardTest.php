@@ -31,12 +31,84 @@ it('makes the waiver a required checkout field when the order data holds digital
 
     $rules = [];
     $events->dispatch('sCommerce.CheckoutValidationRules', [['data' => ['products' => [['sku' => 'SHIRT-1', 'product_sku' => 'SHIRT']]], 'rules' => &$rules]]);
-    expect($rules)->toBe(['paywall_withdrawal_waiver' => ['nullable', 'accepted']]);
+    expect($rules)->toBe(['paywall_withdrawal_waiver' => ['sometimes', 'accepted']]);
 
     // setOrderData() sends partial data without products: the field stays known, so its value is kept.
     $rules = [];
     $events->dispatch('sCommerce.CheckoutValidationRules', [['data' => ['paywall_withdrawal_waiver' => '1'], 'rules' => &$rules]]);
-    expect($rules)->toBe(['paywall_withdrawal_waiver' => ['nullable', 'accepted']]);
+    expect($rules)->toBe(['paywall_withdrawal_waiver' => ['sometimes', 'accepted']]);
+});
+
+/**
+ * Runs sCommerce's checkout validation with the rules the guard leaves, through the real Laravel validator.
+ *
+ * @return array<string, list<string>> errors by field
+ */
+function pwCheckoutErrors(array $data, string $context = 'default'): array
+{
+    // As sCommerce builds them before plugins: lines are validated, rules without a field in the data are not ours.
+    $rules = ['products' => ['array'], 'products.*.quantity' => ['required', 'integer', 'min:1']];
+    PwState::$app['events']->dispatch('sCommerce.CheckoutValidationRules', [['data' => $data, 'rules' => &$rules, 'context' => $context]]);
+
+    return pwValidator($data, $rules)->errors()->toArray();
+}
+
+function pwValidator(array $data, array $rules): Illuminate\Validation\Validator
+{
+    return (new Illuminate\Validation\Factory(new Illuminate\Translation\Translator(new Illuminate\Translation\ArrayLoader(), 'en')))->make($data, $rules);
+}
+
+it('lets an order without catalog products through the checkout validation without the waiver', function () {
+    pwShop(pwLevelSets()['two levels'][0]);
+    pwShopEvents();
+    $plain = ['products' => [['sku' => 'SHIRT', 'product_sku' => 'SHIRT', 'quantity' => 1]]];
+
+    expect(pwCheckoutErrors($plain))->toBe([])
+        // The box is shown, unrequired, when the cart cannot be read: ticked it is still fine.
+        ->and(pwCheckoutErrors($plain + ['paywall_withdrawal_waiver' => '1']))->toBe([])
+        ->and(pwCheckoutErrors(['products' => []]))->toBe([])
+        ->and(pwCheckoutErrors([]))->toBe([]);
+});
+
+it('requires the waiver in the checkout validation of an order with a catalog product', function () {
+    pwShop(pwLevelSets()['two levels'][0]);
+    pwShopEvents();
+    $digital = ['products' => [['sku' => 'SHIRT', 'quantity' => 1], ['sku' => 'pack-alpha', 'quantity' => 1]]];
+
+    expect(pwCheckoutErrors($digital))->toHaveKey('paywall_withdrawal_waiver')
+        ->and(pwCheckoutErrors($digital + ['paywall_withdrawal_waiver' => 'no']))->toHaveKey('paywall_withdrawal_waiver')
+        ->and(pwCheckoutErrors($digital + ['paywall_withdrawal_waiver' => '']))->toHaveKey('paywall_withdrawal_waiver')
+        ->and(pwCheckoutErrors($digital + ['paywall_withdrawal_waiver' => '1']))->toBe([])
+        ->and(pwCheckoutErrors($digital + ['paywall_withdrawal_waiver' => 'on']))->toBe([]);
+});
+
+it('validates quick orders the same way, with or without their prepared line', function () {
+    pwShop(pwLevelSets()['two levels'][0]);
+    pwShopEvents();
+    PwState::$app->instance('sCart', new PwFakeCart([], [7 => [['sku' => 'PACK-BETA', 'product_sku' => 'PACK-BETA']], 8 => [['sku' => 'SHIRT', 'product_sku' => 'SHIRT']]]));
+
+    // sCommerce validates a quick order with its prepared line in `products`.
+    $beta = ['productId' => '7', 'products' => [['sku' => 'PACK-BETA', 'quantity' => 1]]];
+    $shirt = ['productId' => '8', 'products' => [['sku' => 'SHIRT', 'quantity' => 1]]];
+    expect(pwCheckoutErrors($shirt, 'quick'))->toBe([])
+        ->and(pwCheckoutErrors($beta, 'quick'))->toHaveKey('paywall_withdrawal_waiver')
+        ->and(pwCheckoutErrors($beta + ['paywall_withdrawal_waiver' => '1'], 'quick'))->toBe([]);
+
+    // Without it, the product is read as sCommerce will build its line.
+    expect(pwCheckoutErrors(['productId' => 8], 'quick'))->toBe([])
+        ->and(pwCheckoutErrors(['productId' => '7'], 'quick'))->toHaveKey('paywall_withdrawal_waiver')
+        ->and(pwCheckoutErrors(['productId' => '7', 'paywall_withdrawal_waiver' => 'yes'], 'quick'))->toBe([]);
+});
+
+it('keeps a ticked waiver that setOrderData() validates without the order lines', function () {
+    pwShop(pwLevelSets()['two levels'][0]);
+    // setOrderData() validates only the rules of the fields it is sent and keeps only the validated ones.
+    $data = ['comment' => 'Leave it at the door', 'paywall_withdrawal_waiver' => '1'];
+    $rules = [];
+    pwShopEvents()->dispatch('sCommerce.CheckoutValidationRules', [['data' => $data, 'rules' => &$rules]]);
+    $validator = pwValidator($data, array_intersect_key($rules, Illuminate\Support\Arr::dot($data)));
+
+    expect($validator->validated())->toBe(['paywall_withdrawal_waiver' => '1']);
 });
 
 it('stores the consent with the order and refuses an order without it', function () {
@@ -161,7 +233,7 @@ it('keeps a broken products configuration away from shoppers', function () {
 
     // Carts keep working through the rules; the order cannot be told apart, so it is refused without details.
     $events->dispatch('sCommerce.CheckoutValidationRules', [['data' => ['products' => [['sku' => 'SHIRT']]], 'rules' => &$rules]]);
-    expect($rules)->toBe(['paywall_withdrawal_waiver' => ['nullable', 'accepted']]);
+    expect($rules)->toBe(['paywall_withdrawal_waiver' => ['sometimes', 'accepted']]);
 
     try {
         $events->dispatch('sCommerce.BeforeOrderCreate', [['order' => pwShopOrder(['SHIRT']), 'data' => []]]);
@@ -235,7 +307,7 @@ it('asks for the waiver on a quick order of a digital product with an empty cart
     expect($rules)->toBe(['paywall_withdrawal_waiver' => ['required', 'accepted']]);
     $rules = [];
     $events->dispatch('sCommerce.CheckoutValidationRules', [['data' => ['productId' => 8], 'rules' => &$rules, 'context' => 'quick']]);
-    expect($rules)->toBe(['paywall_withdrawal_waiver' => ['nullable', 'accepted']]);
+    expect($rules)->toBe(['paywall_withdrawal_waiver' => ['sometimes', 'accepted']]);
 
     expect(fn () => $events->dispatch('sCommerce.BeforeOrderCreate', [['order' => pwShopOrder(['PACK-BETA']), 'data' => ['productId' => '7'], 'source' => 'storefront_quick']]))
         ->toThrow(InvalidArgumentException::class, 'right of withdrawal');

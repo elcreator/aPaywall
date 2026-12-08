@@ -12,7 +12,8 @@ use Illuminate\Database\Eloquent\Model;
  * name only, so sCommerce classes are never loaded:
  *
  * - `sCommerce.CheckoutValidationRules`: the waiver checkbox becomes a known field, required when
- *   the order data lists such a product, or a quick order names one (`productId`);
+ *   the order data lists such a product, or a quick order names one (`productId`); otherwise it is
+ *   checked only when sent (`sometimes`), since `accepted` fails an absent field even when nullable;
  * - `sCommerce.BeforeOrderCreate`: checks it again (setOrderData() validates only the fields sent,
  *   quick orders have their own form), refuses a guest (a guest order grants nothing) and writes the
  *   consent to `meta.apaywall.withdrawal`. Refusals are InvalidArgumentException, which sCommerce
@@ -61,7 +62,8 @@ final class CheckoutGuard
             $digital = false;
         }
 
-        $payload['rules'][$this->settings->field] = $digital ? ['required', 'accepted'] : ['nullable', 'accepted'];
+        // Never dropped: setOrderData() keeps only fields with a rule, so a ticked box sent there must stay known.
+        $payload['rules'][$this->settings->field] = $digital ? ['required', 'accepted'] : ['sometimes', 'accepted'];
     }
 
     /** @param array{order?: mixed, data?: array, source?: string} $payload */
