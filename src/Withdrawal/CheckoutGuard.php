@@ -134,6 +134,7 @@ final class CheckoutGuard
                 (int) ($consent['period_days'] ?? 0),
                 array_values(array_map('strval', (array) ($consent['skus'] ?? []))),
                 $acceptedAt,
+                self::environmentOf($payload['environment'] ?? ($meta['integration']['environment'] ?? null)),
             );
         } catch (\Throwable $e) {
             $this->site->logWarning('aPaywall: the withdrawal waiver of an order could not be copied: ' . $e->getMessage());
@@ -162,6 +163,11 @@ final class CheckoutGuard
         }
 
         return array_values($skus);
+    }
+
+    private static function environmentOf(mixed $value): string
+    {
+        return $value === 'test' ? 'test' : 'live';
     }
 
     /** @return list<mixed> */

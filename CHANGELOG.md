@@ -21,6 +21,9 @@ All notable changes to this package are recorded here. The format follows
   `sCommerce.OrderCancelled` and `sCommerce.OrderDeleted` revoke an order's rights at once.
 - Rights and credits count only for the environments in `orders.environments`; `orders.revoke_on_chargeback`
   (default false) lets a disputed payment take the rights back.
+- Grants and revokes of one order are serialised on its `paywall_orders` row, so a revoke that wins a race stays
+  final; rights, revocations, credits and consents are kept apart per environment; the package releases a course
+  membership it removed, so one an admin gives later is never taken.
 - The credit form carries the package's own session token: the core checks CSRF only for manager sessions. Snippets,
   routes and checkout hooks fail closed and quietly (empty output, 403, generic refusal) before the migration or with
   a broken configuration.

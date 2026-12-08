@@ -26,10 +26,13 @@ final class ShopOrderEvents
             return;
         }
 
-        $environment = in_array($payload['environment'] ?? null, ['live', 'test'], true) ? $payload['environment'] : 'live';
+        // sCommerce names the order's environment; without it, revoking in both is the safe side.
+        $environments = in_array($payload['environment'] ?? null, ['live', 'test'], true) ? [$payload['environment']] : ['live', 'test'];
 
         try {
-            ($this->reconciler)()->ended(self::SOURCE, (string) $orderId, $environment, $reason);
+            foreach ($environments as $environment) {
+                ($this->reconciler)()->ended(self::SOURCE, (string) $orderId, $environment, $reason);
+            }
         } catch (\Throwable $e) {
             $this->site->logWarning('aPaywall: the rights of order ' . $orderId . ' could not be revoked: ' . $e->getMessage());
         }

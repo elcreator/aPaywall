@@ -78,7 +78,12 @@ final class PurchaseReconciler
             return GrantReport::skipped(self::NO_PRODUCTS);
         }
 
-        [$granted, $existing, $joined] = $this->db->transaction(function () use ($order, $products): array {
+        $outcome = $this->db->transaction(function () use ($order, $products): ?array {
+            // A revoke that won the race since the check above is final.
+            if ($this->orders->lock($order->source, $order->id, $order->environment, $order->userId) === PurchaseOrders::REVOKED) {
+                return null;
+            }
+
             $granted = $existing = 0;
             $joined = false;
 
@@ -98,6 +103,12 @@ final class PurchaseReconciler
             return [$granted, $existing, $joined];
         });
 
+        if ($outcome === null) {
+            return GrantReport::skipped(self::REVOKED_EARLIER);
+        }
+
+        [$granted, $existing, $joined] = $outcome;
+
         if ($joined) {
             $this->revisions->bump($order->userId);
         }
@@ -108,7 +119,8 @@ final class PurchaseReconciler
     private function revoke(string $source, string $orderId, string $environment, int $userId, string $reason): GrantReport
     {
         $changed = $this->db->transaction(function () use ($source, $orderId, $environment, $userId, $reason): array {
-            $rows = $this->entitlements->revokeOrder($source, $orderId, $reason);
+            $this->orders->lock($source, $orderId, $environment, $userId);
+            $rows = $this->entitlements->revokeOrder($source, $orderId, $environment, $reason);
             $this->orders->markRevoked($source, $orderId, $environment, $userId ?: (int) ($rows[0]->user_id ?? 0), $reason);
             $left = [];
 
@@ -119,6 +131,8 @@ final class PurchaseReconciler
                 if ($group !== '' && !$this->entitlements->groupHeld((int) $row->user_id, $group)
                     && $this->entitlements->groupAdded((int) $row->user_id, $group)) {
                     $this->groups->leave((int) $row->user_id, $group);
+                    // The membership is gone: one the user gets back elsewhere (an admin) is not the package's.
+                    $this->entitlements->releaseGroup((int) $row->user_id, $group);
                     $left[(int) $row->user_id] = true;
                 }
             }

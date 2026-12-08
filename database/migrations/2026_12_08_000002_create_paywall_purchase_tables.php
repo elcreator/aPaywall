@@ -31,8 +31,8 @@ return new class extends Migration
                 $table->timestamp('granted_at')->nullable();
                 $table->timestamp('revoked_at')->nullable();
                 $table->string('revoke_reason', 32)->default('');
-                $table->unique(['user_id', 'sku', 'origin', 'order_source', 'order_id'], 'paywall_entitlements_origin_unique');
-                $table->index(['order_source', 'order_id'], 'paywall_entitlements_order_index');
+                $table->unique(['user_id', 'sku', 'origin', 'order_source', 'order_id', 'environment'], 'paywall_entitlements_origin_unique');
+                $table->index(['order_source', 'order_id', 'environment'], 'paywall_entitlements_order_index');
             });
         }
 
@@ -55,9 +55,10 @@ return new class extends Migration
             Schema::create(Credits::TABLE, function (Blueprint $table) {
                 $table->comment('aPaywall: download credits per user and period (AllowanceGranted)');
                 $table->id();
-                $table->string('allowance_id', 128)->unique();
+                $table->string('allowance_id', 128);
                 $table->unsignedInteger('user_id');
                 $table->string('environment', 8)->default('live');
+                $table->unique(['allowance_id', 'environment'], 'paywall_credit_grants_allowance_unique');
                 $table->unsignedInteger('quantity');
                 $table->unsignedInteger('spent')->default(0);
                 // UTC wall time: dateTime, which no database converts to its session time zone.
@@ -74,13 +75,14 @@ return new class extends Migration
                 $table->id();
                 $table->string('order_source', 32);
                 $table->string('order_id', 64);
+                $table->string('environment', 8)->default('live');
                 $table->unsignedInteger('user_id')->default(0);
                 $table->string('text_version', 32);
                 $table->unsignedSmallInteger('period_days');
                 $table->text('skus');
                 $table->timestamp('accepted_at')->nullable();
                 $table->timestamp('created_at')->nullable();
-                $table->unique(['order_source', 'order_id'], 'paywall_withdrawal_consents_order_unique');
+                $table->unique(['order_source', 'order_id', 'environment'], 'paywall_withdrawal_consents_order_unique');
             });
         }
 

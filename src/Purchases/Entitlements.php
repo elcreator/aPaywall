@@ -67,14 +67,14 @@ final class Entitlements
     }
 
     /**
-     * Revokes the active order rows of an order.
+     * Revokes the active order rows of an order in one environment.
      *
      * @return list<object> the rows revoked now
      */
-    public function revokeOrder(string $source, string $orderId, string $reason): array
+    public function revokeOrder(string $source, string $orderId, string $environment, string $reason): array
     {
         $rows = $this->db->table(self::TABLE)->where('origin', self::ORDER)->where('order_source', $source)
-            ->where('order_id', $orderId)->whereNull('revoked_at')->get()->all();
+            ->where('order_id', $orderId)->where('environment', $environment)->whereNull('revoked_at')->get()->all();
 
         if ($rows !== []) {
             $this->db->table(self::TABLE)->whereIn('id', array_map(static fn ($row) => (int) $row->id, $rows))->whereNull('revoked_at')
@@ -111,10 +111,20 @@ final class Entitlements
         return $this->active()->where('user_id', $userId)->where('group_name', $groupName)->exists();
     }
 
-    /** Whether a right of the user (active or not) added the membership, i.e. the user did not have it before. */
+    /**
+     * Whether the package owns the membership: a right of the user (active or not) added it, and the
+     * package has not removed it since. Any environment: the membership itself is shared.
+     */
     public function groupAdded(int $userId, string $groupName): bool
     {
         return $this->db->table(self::TABLE)->where('user_id', $userId)->where('group_name', $groupName)->where('group_added', true)->exists();
+    }
+
+    /** The package removed the membership: no row of the user owns it any more. */
+    public function releaseGroup(int $userId, string $groupName): void
+    {
+        $this->db->table(self::TABLE)->where('user_id', $userId)->where('group_name', $groupName)->where('group_added', true)
+            ->update(['group_added' => false]);
     }
 
     /** Unrevoked rows of the configured environments; none at all when no environment is configured. */

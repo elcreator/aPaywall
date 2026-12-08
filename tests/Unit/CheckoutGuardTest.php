@@ -96,9 +96,14 @@ it('copies the consent into its own table once the order exists, once', function
     $events->dispatch('sCommerce.OrderCreated', [['orderId' => 1002, 'order' => (new PwShopOrder())->newFromBuilder(['id' => 1002, 'meta' => '{"x":1}'])]]);
     $events->dispatch('sCommerce.OrderCreated', [['orderId' => 1003, 'order' => (new PwShopOrder())->newFromBuilder(['id' => 1003, 'meta' => '{"apaywall":{"withdrawal":{"accepted_at":"not a time"}}}'])]]);
 
+    // The same order id from a test checkout is a consent of its own.
+    $events->dispatch('sCommerce.OrderCreated', [['orderId' => 1001, 'order' => $stored, 'environment' => 'test']]);
+
     $saved = PwState::$app->make(Consents::class)->forOrder('scommerce', '1001');
 
-    expect(DB::table('paywall_withdrawal_consents')->count())->toBe(1)
+    expect(DB::table('paywall_withdrawal_consents')->count())->toBe(2)
+        ->and(PwState::$app->make(Consents::class)->forOrder('scommerce', '1001', 'test')['text_version'])->toBe('v3')
+        ->and(PwState::$app->make(Consents::class)->forOrder('scommerce', '1002', 'test'))->toBeNull()
         ->and($saved['user_id'])->toBe(42)
         ->and($saved['text_version'])->toBe('v3')
         ->and($saved['period_days'])->toBe(14)
@@ -179,6 +184,17 @@ it('revokes the rights of an order sCommerce reports cancelled or deleted', func
         ->and(DB::table('paywall_orders')->where('order_id', '801')->value('reason'))->toBe('cancelled')
         ->and(DB::table('paywall_orders')->where('order_id', '802')->value('reason'))->toBe('deleted')
         ->and($reconciler->apply(pwOrder($buyer, ['PACK-ALPHA'], id: '801'))->receipt())->toBe(['skipped' => 'revoked_earlier']);
+
+    // Without the environment sCommerce names, both are revoked: the safe side.
+    pwShop(pwLevelSets()['two levels'][0], ['orders' => ['environments' => ['live', 'test']]]);
+    $events = pwShopEvents();
+    $tester = pwUser();
+    PwState::$app->make(Elcreator\aPaywall\Purchases\PurchaseReconciler::class)->apply(pwOrder($tester, ['PACK-ALPHA'], id: '804', environment: 'test'));
+    PwState::$app->make(Elcreator\aPaywall\Purchases\PurchaseReconciler::class)->apply(pwOrder($tester, ['PACK-BETA'], id: '805', environment: 'test'));
+    $events->dispatch('sCommerce.OrderCancelled', [['orderId' => 804, 'environment' => 'live']]);
+    $events->dispatch('sCommerce.OrderCancelled', [['orderId' => 805]]);
+    expect(PwState::$app->make(Elcreator\aPaywall\Purchases\Entitlements::class)->has($tester, 'PACK-ALPHA'))->toBeTrue()
+        ->and(PwState::$app->make(Elcreator\aPaywall\Purchases\Entitlements::class)->has($tester, 'PACK-BETA'))->toBeFalse();
 
     // A failure is logged, never thrown into the shop's committed change.
     Illuminate\Support\Facades\Schema::drop('paywall_orders');

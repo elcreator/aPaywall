@@ -4,7 +4,7 @@ namespace Elcreator\aPaywall\Withdrawal;
 
 use Illuminate\Database\ConnectionInterface;
 
-/** Right of withdrawal waivers, one per order: when, which text version, which period, which products. */
+/** Right of withdrawal waivers, one per order and environment: when, which text version, which period, which products. */
 final class Consents
 {
     public const TABLE = 'paywall_withdrawal_consents';
@@ -17,11 +17,12 @@ final class Consents
      * @param list<string> $skus
      * @return bool whether it was new
      */
-    public function record(string $orderSource, string $orderId, int $userId, string $textVersion, int $periodDays, array $skus, string $acceptedAt): bool
+    public function record(string $orderSource, string $orderId, int $userId, string $textVersion, int $periodDays, array $skus, string $acceptedAt, string $environment = 'live'): bool
     {
         return $this->db->table(self::TABLE)->insertOrIgnore([
             'order_source' => $orderSource,
             'order_id' => $orderId,
+            'environment' => $environment,
             'user_id' => max(0, $userId),
             'text_version' => substr($textVersion, 0, 32),
             'period_days' => max(0, $periodDays),
@@ -32,9 +33,10 @@ final class Consents
     }
 
     /** @return array{user_id: int, text_version: string, period_days: int, skus: list<string>, accepted_at: string}|null */
-    public function forOrder(string $orderSource, string $orderId): ?array
+    public function forOrder(string $orderSource, string $orderId, string $environment = 'live'): ?array
     {
-        $row = $this->db->table(self::TABLE)->where('order_source', $orderSource)->where('order_id', $orderId)->first();
+        $row = $this->db->table(self::TABLE)->where('order_source', $orderSource)->where('order_id', $orderId)
+            ->where('environment', $environment)->first();
 
         if ($row === null) {
             return null;

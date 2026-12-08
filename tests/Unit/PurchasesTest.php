@@ -234,3 +234,87 @@ it('reads revoke_on_chargeback strictly', function () {
         ->and(Elcreator\aPaywall\Purchases\OrderPolicy::fromConfig(['revoke_on_chargeback' => 'yes'])->revokeOnChargeback)->toBeFalse()
         ->and(Elcreator\aPaywall\Purchases\OrderPolicy::fromConfig(['revoke_on_chargeback' => true])->disputePaymentStatuses)->toBe([8]);
 });
+
+it('lets a revoke that wins the race against a grant stay final', function () {
+    pwShop(pwLevelSets()['two levels'][0]);
+    $buyer = pwUser();
+    $fired = false;
+
+    // Right after the grant's first look at the order, the refund lands in full (another worker).
+    DB::listen(function ($query) use (&$fired): void {
+        if (!$fired && str_contains($query->sql, 'paywall_orders') && str_starts_with(strtolower($query->sql), 'select')) {
+            $fired = true;
+            pwReconciler()->refunded('scommerce', '501', 'live');
+        }
+    });
+
+    $report = pwReconciler()->apply(pwOrder($buyer, ['PACK-ALPHA']));
+
+    expect($fired)->toBeTrue()
+        ->and($report->receipt())->toBe(['skipped' => PurchaseReconciler::REVOKED_EARLIER])
+        ->and(pwHas($buyer, 'PACK-ALPHA'))->toBeFalse()
+        ->and(DB::table('paywall_entitlements')->count())->toBe(0)
+        ->and(DB::table('paywall_orders')->where('order_id', '501')->value('state'))->toBe('revoked');
+});
+
+it('never turns a revoked order back into a granted one', function () {
+    pwShop(pwLevelSets()['two levels'][0]);
+    $orders = PwState::$app->make(Elcreator\aPaywall\Purchases\PurchaseOrders::class);
+    $buyer = pwUser();
+    pwReconciler()->refunded('scommerce', '501', 'live');
+
+    $orders->markGranted(pwOrder($buyer, ['PACK-ALPHA']));
+
+    expect($orders->isRevoked('scommerce', '501', 'live'))->toBeTrue()
+        ->and($orders->lock('scommerce', '501', 'live', $buyer))->toBe('revoked')
+        ->and($orders->lock('scommerce', '502', 'live', $buyer))->toBe('open');
+});
+
+it('keeps live and test rights of the same order id apart', function () {
+    pwShop(pwLevelSets()['two levels'][0], ['orders' => ['environments' => ['live', 'test']]]);
+    $buyer = pwUser();
+
+    pwReconciler()->apply(pwOrder($buyer, ['PACK-ALPHA', 'COURSE-X']));
+    expect(pwReconciler()->apply(pwOrder($buyer, ['PACK-ALPHA', 'COURSE-X'], environment: 'test'))->receipt())->toBe(['granted' => 2, 'existing' => 0, 'revoked' => 0])
+        ->and(DB::table('paywall_entitlements')->count())->toBe(4);
+
+    // A test refund of order 501 leaves the live order 501 alone, its course group included.
+    expect(pwReconciler()->refunded('scommerce', '501', 'test')->receipt())->toBe(['granted' => 0, 'existing' => 0, 'revoked' => 2])
+        ->and(pwHas($buyer, 'PACK-ALPHA'))->toBeTrue()
+        ->and(pwGroupsOf($buyer))->toBe(['Course X readers'])
+        ->and(DB::table('paywall_entitlements')->where('environment', 'live')->whereNull('revoked_at')->count())->toBe(2)
+        ->and(pwReconciler()->apply(pwOrder($buyer, ['PACK-ALPHA']))->receipt())->toBe(['granted' => 0, 'existing' => 1, 'revoked' => 0]);
+
+    pwReconciler()->refunded('scommerce', '501', 'live');
+    expect(pwHas($buyer, 'PACK-ALPHA'))->toBeFalse()
+        ->and(pwGroupsOf($buyer))->toBe([]);
+});
+
+it('keeps a course membership an admin gave after the package removed its own', function () {
+    pwShop(pwLevelSets()['two levels'][0]);
+    $buyer = pwUser();
+
+    pwReconciler()->apply(pwOrder($buyer, ['COURSE-X'], id: '701'));
+    pwReconciler()->refunded('scommerce', '701', 'live');
+    expect(pwGroupsOf($buyer))->toBe([])
+        ->and(DB::table('paywall_entitlements')->where('order_id', '701')->value('group_added'))->toBeFalsy();
+
+    // The admin adds the user by hand; a second purchase finds the membership and does not own it.
+    DB::table('member_groups')->insert(['user_group' => pwGroup('Course X readers'), 'member' => $buyer]);
+    pwReconciler()->apply(pwOrder($buyer, ['COURSE-X'], id: '702'));
+    expect(DB::table('paywall_entitlements')->where('order_id', '702')->value('group_added'))->toBeFalsy();
+
+    pwReconciler()->refunded('scommerce', '702', 'live');
+    expect(pwGroupsOf($buyer))->toBe(['Course X readers']);
+});
+
+it('counts an allowance id once per environment', function () {
+    pwShop(pwLevelSets()['two levels'][0], ['orders' => ['environments' => ['live', 'test']]]);
+    $user = pwUser();
+
+    expect(pwCredits($user, 1, 'in_1:downloads'))->toBeTrue()
+        ->and(pwCredits($user, 2, 'in_1:downloads', environment: 'test'))->toBeTrue()
+        ->and(pwCredits($user, 2, 'in_1:downloads', environment: 'test'))->toBeFalse()
+        ->and(PwState::$app->make(Elcreator\aPaywall\Credits\Credits::class)->balance($user))->toBe(3);
+});
+
