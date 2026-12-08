@@ -1,0 +1,24 @@
+# Changelog
+
+All notable changes to this package are recorded here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
+
+## [Unreleased]
+
+### Added
+
+- Access levels from configuration: any number, any codes, ordered by unique ranks, each level above the lowest granted
+  by EVO user groups. The configuration is validated (codes, ranks, groups) with every problem reported; the
+  `apaywall:check` command also checks that the groups exist.
+- `Paywall` service and the `paywall()` helper for Blade and Latte: the reader's level, `allows()`, a document's
+  required level (access level TV, or the groups of a private document), `locked()`, `listing()` and `lockIcon()`.
+- Access revision per user and site-wide (`paywall_access_revisions`), bumped by group changes through EVO models and
+  user saves, by `AccessRevision::bump()` and by `apaywall:bump`. On `OnWebPageInit` the session's document groups are
+  rebuilt with UserLogin's query when the revision moved, so a level change needs no new sign-in.
+- Snippets `aPaywallContent` (server-side teaser and upgrade block), `aPaywallUpsell` (unauthorized page),
+  `aPaywallAds` (local house ads below `hide_from`, no markup from it on), `aPaywallLock` and `aPaywallLevel`.
+- Cache safety: `Cache-Control: private` and `Vary: Cookie` on level-dependent responses, no 304 for them, the reader's
+  level in the page cache key with `cache_type = 2`, and no full text from a cached call on a cacheable page.
+- `apaywall:tv` creates or updates the access level TV from the configured levels.
+- Tests with a five-level and a two-level configuration, a guard that the source names no level, and a check of the
+  core's event order.

@@ -1,0 +1,40 @@
+{
+  "name": "elcreator/apaywall",
+  "description": "aPaywall: ordered access levels on EVO user groups, server-side teasers, house ads for the lowest levels and cache-safe output for Evolution CMS.",
+  "type": "evolutioncms-plugin",
+  "keywords": ["evo", "evocms", "evolution-cms", "paywall", "membership", "teaser", "ads"],
+  "license": "GPL-3.0-or-later",
+  "require": {
+    "php": "^8.3",
+    "evolution-cms/evolution": "^3.5.9"
+  },
+  "require-dev": {
+    "pestphp/pest": "^4.0"
+  },
+  "suggest": {
+    "elcreator/alattex": "Latte templates: {paywall()->level()} works there as in Blade"
+  },
+  "autoload": {
+    "psr-4": {
+      "Elcreator\aPaywall\\": "src/"
+    },
+    "files": [
+      "src/helpers.php"
+    ]
+  },
+  "scripts": {
+    "test": "pest --no-coverage"
+  },
+  "extra": {
+    "laravel": {
+      "providers": [
+        "Elcreator\aPaywall\aPaywallServiceProvider"
+      ]
+    }
+  },
+  "config": {
+    "allow-plugins": {
+      "pestphp/pest-plugin": true
+    }
+  }
+}
