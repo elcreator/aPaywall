@@ -230,7 +230,7 @@ class aPaywallServiceProvider extends ServiceProvider
 
         $app->singleton(Catalog::class, static fn ($app) => Catalog::fromConfig($settings()['products'] ?? null, $app->make(Levels::class)));
         $app->singleton(OrderPolicy::class, static fn () => OrderPolicy::fromConfig((array) ($settings()['orders'] ?? [])));
-        $app->singleton(Entitlements::class, static fn ($app) => new Entitlements($db($app)));
+        $app->singleton(Entitlements::class, static fn ($app) => new Entitlements($db($app), $app->make(OrderPolicy::class)->environments));
         $app->singleton(PurchaseOrders::class, static fn ($app) => new PurchaseOrders($db($app)));
         $app->singleton(CourseGroups::class, static fn ($app) => new CourseGroups($db($app)));
         $app->singleton(PurchaseReconciler::class, static fn ($app) => new PurchaseReconciler(

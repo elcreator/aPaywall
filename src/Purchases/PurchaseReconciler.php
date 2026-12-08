@@ -138,6 +138,7 @@ final class PurchaseReconciler
         return match (true) {
             $order->deleted => 'deleted',
             in_array($order->paymentStatus, $this->policy->revokePaymentStatuses, true) => 'refunded',
+            in_array($order->paymentStatus, $this->policy->disputePaymentStatuses, true) => 'chargeback',
             default => 'order_status_' . $order->status,
         };
     }

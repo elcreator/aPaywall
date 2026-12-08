@@ -119,9 +119,11 @@ List the products by SKU (the shop line's SKU or product SKU, any case) under `p
 reads `PaymentCaptured`, `PaymentRefunded` and aFina's order events. Each event only names an order: the order is read
 again from the shop and its rights follow its state. Paid in full (`orders.paid_statuses`) grants. Cancelled, deleted,
 returned or refunded (`orders.revoke_statuses`, `orders.revoke_payment_statuses`) revokes. A `PaymentRefunded` revokes
-even before the shop records the refund. A revoked order never grants again, so a late "paid" event cannot bring its
+even before the shop records the refund. A disputed payment (`orders.dispute_payment_statuses`) keeps the rights
+unless `orders.revoke_on_chargeback` is true. A revoked order never grants again, so a late "paid" event cannot bring its
 rights back. A guest order grants nothing, so the checkout asks guests to sign in before they buy digital content.
-Duplicate events change nothing. `sCommerce.OrderCancelled` and `sCommerce.OrderDeleted` revoke at once, also without
+Duplicate events change nothing. Only rights and credits of the environments in `orders.environments` (default
+`['live']`) are granted or count: a test payment on a live-only site gives nothing. `sCommerce.OrderCancelled` and `sCommerce.OrderDeleted` revoke at once, also without
 aFina and for an order deleted for good. The consumer installs its own minimisation policy unless you configured one for its
 id.
 

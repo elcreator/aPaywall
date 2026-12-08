@@ -158,3 +158,79 @@ it('lets readers at a product level have it without buying, never visitors', fun
     DB::table('member_groups')->where('member', $top)->delete();
     expect($rights->can($top, $catalog->get('PACK-LIB')))->toBeFalse();
 })->with(pwLevelSets());
+
+it('gives nothing for test payments on a live-only site, not even from rows already stored', function () {
+    pwShop(pwLevelSets()['two levels'][0]);
+    $buyer = pwUser();
+    $credits = PwState::$app->make(Elcreator\aPaywall\Credits\Credits::class);
+    $test = pwOrder($buyer, ['PACK-ALPHA'], environment: 'test');
+
+    // Rows a test checkout left while `test` was listed, or that came in some other way.
+    DB::table('paywall_entitlements')->insert(['user_id' => $buyer, 'sku' => 'PACK-BETA', 'origin' => 'order', 'order_source' => 'scommerce',
+        'order_id' => '900', 'environment' => 'test', 'group_name' => '', 'group_added' => false, 'granted_at' => date('Y-m-d H:i:s')]);
+    DB::table('paywall_credit_grants')->insert(['allowance_id' => 'in_test:downloads', 'user_id' => $buyer, 'environment' => 'test', 'quantity' => 3,
+        'spent' => 0, 'period_start' => gmdate('Y-m-d H:i:s', time() - 86400), 'period_end' => gmdate('Y-m-d H:i:s', time() + 86400)]);
+
+    expect(pwReconciler()->apply($test)->receipt())->toBe(['skipped' => PurchaseReconciler::OTHER_ENVIRONMENT])
+        ->and(PwState::$app->make(Entitlements::class)->grantOrder($test, PwState::$app->make(Catalog::class)->get('PACK-ALPHA'), '', false))->toBeFalse()
+        ->and(pwCredits($buyer, 2, 'in_t2:downloads', environment: 'test'))->toBeFalse()
+        ->and(pwHas($buyer, 'PACK-ALPHA'))->toBeFalse()
+        ->and(pwHas($buyer, 'PACK-BETA'))->toBeFalse()
+        ->and(PwState::$app->make(Entitlements::class)->activeSkus($buyer))->toBe([])
+        ->and(PwState::$app->make(Elcreator\aPaywall\Downloads\Downloads::class)->entries($buyer))->toBe([])
+        ->and($credits->balance($buyer))->toBe(0)
+        ->and($credits->nextExpiry($buyer))->toBeNull()
+        ->and($credits->spend($buyer, 'PACK-ALPHA'))->toBe(Elcreator\aPaywall\Credits\Credits::NO_CREDITS)
+        ->and(DB::table('paywall_credit_grants')->where('environment', 'test')->value('spent'))->toBe(0);
+
+    // Live keeps working beside them.
+    pwReconciler()->apply(pwOrder($buyer, ['PACK-ALPHA']));
+    expect(pwHas($buyer, 'PACK-ALPHA'))->toBeTrue()
+        ->and(PwState::$app->make(Entitlements::class)->activeSkus($buyer))->toBe(['PACK-ALPHA']);
+});
+
+it('honours test payments where test is listed, and only test ones on a test-only stand', function () {
+    pwShop(pwLevelSets()['two levels'][0], ['orders' => ['environments' => ['live', 'test']]]);
+    $buyer = pwUser();
+    $credits = PwState::$app->make(Elcreator\aPaywall\Credits\Credits::class);
+
+    pwReconciler()->apply(pwOrder($buyer, ['PACK-ALPHA'], environment: 'test'));
+    expect(pwHas($buyer, 'PACK-ALPHA'))->toBeTrue()
+        ->and(DB::table('paywall_entitlements')->value('environment'))->toBe('test')
+        ->and(pwCredits($buyer, 1, 'in_t:downloads', environment: 'test'))->toBeTrue()
+        ->and($credits->spend($buyer, 'PACK-BETA'))->toBe(Elcreator\aPaywall\Credits\Credits::SPENT)
+        ->and(DB::table('paywall_entitlements')->where('origin', 'credit')->value('environment'))->toBe('test');
+
+    pwShop(pwLevelSets()['two levels'][0], ['orders' => ['environments' => ['test']]]);
+    $other = pwUser();
+    expect(pwReconciler()->apply(pwOrder($other, ['PACK-ALPHA']))->receipt())->toBe(['skipped' => PurchaseReconciler::OTHER_ENVIRONMENT])
+        ->and(pwCredits($other, 1, 'in_live:downloads'))->toBeFalse()
+        ->and(pwHas($other, 'PACK-ALPHA'))->toBeFalse();
+});
+
+it('keeps the rights of a disputed order unless revoke_on_chargeback is on', function (bool $revoke) {
+    pwShop(pwLevelSets()['two levels'][0], $revoke ? ['orders' => ['revoke_on_chargeback' => true]] : []);
+    $buyer = pwUser();
+    pwReconciler()->apply(pwOrder($buyer, ['PACK-ALPHA']));
+    $report = pwReconciler()->apply(pwOrder($buyer, ['PACK-ALPHA'], paymentStatus: 8));
+
+    if (!$revoke) {
+        expect($report->receipt())->toBe(['skipped' => PurchaseReconciler::AWAITING])
+            ->and(pwHas($buyer, 'PACK-ALPHA'))->toBeTrue()
+            ->and(PwState::$app->make(Elcreator\aPaywall\Purchases\OrderPolicy::class)->revokeOnChargeback)->toBeFalse();
+
+        return;
+    }
+
+    expect($report->receipt())->toBe(['granted' => 0, 'existing' => 0, 'revoked' => 1])
+        ->and(pwHas($buyer, 'PACK-ALPHA'))->toBeFalse()
+        ->and(DB::table('paywall_orders')->where('order_id', '501')->value('reason'))->toBe('chargeback')
+        // Final: a won dispute reported as paid again brings nothing back.
+        ->and(pwReconciler()->apply(pwOrder($buyer, ['PACK-ALPHA']))->receipt())->toBe(['skipped' => PurchaseReconciler::REVOKED_EARLIER]);
+})->with(['default: kept' => [false], 'revoke_on_chargeback' => [true]]);
+
+it('reads revoke_on_chargeback strictly', function () {
+    expect(Elcreator\aPaywall\Purchases\OrderPolicy::fromConfig([])->revokeOnChargeback)->toBeFalse()
+        ->and(Elcreator\aPaywall\Purchases\OrderPolicy::fromConfig(['revoke_on_chargeback' => 'yes'])->revokeOnChargeback)->toBeFalse()
+        ->and(Elcreator\aPaywall\Purchases\OrderPolicy::fromConfig(['revoke_on_chargeback' => true])->disputePaymentStatuses)->toBe([8]);
+});

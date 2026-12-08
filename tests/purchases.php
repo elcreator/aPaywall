@@ -110,12 +110,12 @@ function pwRevision(int $userId): int
 }
 
 /** Download credits for a user, open now unless the period is given. */
-function pwCredits(int $userId, int $quantity, string $id = 'inv_1:downloads', string $start = '-1 day', string $end = '+29 days'): bool
+function pwCredits(int $userId, int $quantity, string $id = 'inv_1:downloads', string $start = '-1 day', string $end = '+29 days', string $environment = 'live'): bool
 {
     return PwState::$app->make(Credits::class)->grant(new CreditGrant(
         $id,
         $userId,
-        'live',
+        $environment,
         $quantity,
         new DateTimeImmutable($start, new DateTimeZone('UTC')),
         new DateTimeImmutable($end, new DateTimeZone('UTC')),

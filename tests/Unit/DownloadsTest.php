@@ -299,3 +299,14 @@ it('refuses a download whose key is malformed with the same 403', function () {
         ->and(Elcreator\aPaywall\aPaywallServiceProvider::snippets(PwState::$app)['aPaywallDownloads']([]))->toBe('')
         ->and(PwState::$site->warnings[0])->toContain('downloads.key must be 32 random bytes');
 });
+
+it('refuses a download of a right stored for an environment the site does not serve', function () {
+    pwShop(pwLevelSets()['two levels'][0]);
+    $buyer = pwUser();
+    pwSignIn($buyer);
+    DB::table('paywall_entitlements')->insert(['user_id' => $buyer, 'sku' => 'PACK-ALPHA', 'origin' => 'order', 'order_source' => 'scommerce',
+        'order_id' => '900', 'environment' => 'test', 'group_name' => '', 'group_added' => false, 'granted_at' => date('Y-m-d H:i:s')]);
+
+    expect(pwDownload('/paywall/download/' . PwState::$app->make(LinkSigner::class)->token($buyer, 'PACK-ALPHA', 'zip', 60))[0]->getStatusCode())->toBe(403);
+});
+

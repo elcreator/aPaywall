@@ -7,7 +7,8 @@ use Illuminate\Database\ConnectionInterface;
 /**
  * Product rights, one row per origin: an order line (`order`) or a spent credit (`credit`). A right
  * holds while any of its rows is active. Order events touch only `order` rows; a revoked row stays
- * revoked (inserting the same key again is ignored).
+ * revoked (inserting the same key again is ignored). Only rows of the configured environments
+ * (`orders.environments`) count as rights: a test payment on a live-only site gives nothing.
  */
 final class Entitlements
 {
@@ -15,13 +16,24 @@ final class Entitlements
     public const ORDER = 'order';
     public const CREDIT = 'credit';
 
-    public function __construct(private readonly ConnectionInterface $db)
+    /** @param list<string> $environments the environments whose rows count */
+    public function __construct(private readonly ConnectionInterface $db, private readonly array $environments = ['live'])
     {
     }
 
-    /** @return bool whether a new row was written */
+    /** @return list<string> */
+    public function environments(): array
+    {
+        return $this->environments;
+    }
+
+    /** @return bool whether a new row was written; never for an environment that is not configured */
     public function grantOrder(PurchaseOrder $order, Product $product, string $groupName, bool $groupAdded): bool
     {
+        if (!in_array($order->environment, $this->environments, true)) {
+            return false;
+        }
+
         return $this->insert([
             'user_id' => $order->userId,
             'sku' => $product->sku,
@@ -37,6 +49,10 @@ final class Entitlements
     /** @return bool whether a new row was written; false when the user already has a credit row for the SKU */
     public function grantCredit(int $userId, Product $product, int $grantId, string $environment, string $groupName, bool $groupAdded): bool
     {
+        if (!in_array($environment, $this->environments, true)) {
+            return false;
+        }
+
         return $this->insert([
             'user_id' => $userId,
             'sku' => $product->sku,
@@ -70,8 +86,7 @@ final class Entitlements
 
     public function has(int $userId, string $sku): bool
     {
-        return $userId > 0 && $this->db->table(self::TABLE)->where('user_id', $userId)->where('sku', strtoupper($sku))
-            ->whereNull('revoked_at')->exists();
+        return $userId > 0 && $this->active()->where('user_id', $userId)->where('sku', strtoupper($sku))->exists();
     }
 
     /** @return list<string> SKUs with an active row, in the order first granted */
@@ -81,7 +96,7 @@ final class Entitlements
             return [];
         }
 
-        $query = $this->db->table(self::TABLE)->where('user_id', $userId)->whereNull('revoked_at');
+        $query = $this->active()->where('user_id', $userId);
 
         if ($orderId !== null) {
             $query->where('origin', self::ORDER)->where('order_source', (string) $orderSource)->where('order_id', $orderId);
@@ -93,13 +108,19 @@ final class Entitlements
     /** Whether another active row of the user still needs the group. */
     public function groupHeld(int $userId, string $groupName): bool
     {
-        return $this->db->table(self::TABLE)->where('user_id', $userId)->where('group_name', $groupName)->whereNull('revoked_at')->exists();
+        return $this->active()->where('user_id', $userId)->where('group_name', $groupName)->exists();
     }
 
     /** Whether a right of the user (active or not) added the membership, i.e. the user did not have it before. */
     public function groupAdded(int $userId, string $groupName): bool
     {
         return $this->db->table(self::TABLE)->where('user_id', $userId)->where('group_name', $groupName)->where('group_added', true)->exists();
+    }
+
+    /** Unrevoked rows of the configured environments; none at all when no environment is configured. */
+    private function active(): \Illuminate\Database\Query\Builder
+    {
+        return $this->db->table(self::TABLE)->whereNull('revoked_at')->whereIn('environment', $this->environments);
     }
 
     /** @param array<string, mixed> $values */

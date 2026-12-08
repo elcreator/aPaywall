@@ -82,7 +82,8 @@ return [
     'orders' => [
         // The aFina commerce source whose order ids the consumer reads.
         'source' => 'scommerce',
-        // aFina environments with a consumer; add `test` for test checkouts.
+        // aFina environments with a consumer; add `test` for test checkouts. Only rights and credits of these
+        // environments count: a test payment on a live-only site gives nothing.
         'environments' => ['live'],
         // Order payment statuses that mean paid in full (sCommerce: 3 paid).
         'paid_statuses' => [3],
@@ -90,6 +91,11 @@ return [
         'revoke_payment_statuses' => [6, 7],
         // Order statuses that take the rights back (sCommerce: 0 deleted, 9 cancelled, 12 returned, 13 failed).
         'revoke_statuses' => [0, 9, 12, 13],
+        // Whether a disputed payment (chargeback) takes the rights back at once. Off: they stay until a refund or
+        // cancellation; a revoke is final, so a won dispute could not bring them back.
+        'revoke_on_chargeback' => false,
+        // Payment statuses of a dispute (sCommerce: 8 disputed).
+        'dispute_payment_statuses' => [8],
     ],
 
     'downloads' => [

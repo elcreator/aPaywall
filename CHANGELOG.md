@@ -19,6 +19,8 @@ All notable changes to this package are recorded here. The format follows
 - Snippets `aPaywallDownloads` (account and thank-you pages, credit offers) and `aPaywallWithdrawal`, and sCommerce
   checkout hooks requiring and storing the right of withdrawal waiver (`withdrawal.period_days`, `text_version`);
   `sCommerce.OrderCancelled` and `sCommerce.OrderDeleted` revoke an order's rights at once.
+- Rights and credits count only for the environments in `orders.environments`; `orders.revoke_on_chargeback`
+  (default false) lets a disputed payment take the rights back.
 - The credit form carries the package's own session token: the core checks CSRF only for manager sessions. Snippets,
   routes and checkout hooks fail closed and quietly (empty output, 403, generic refusal) before the migration or with
   a broken configuration.

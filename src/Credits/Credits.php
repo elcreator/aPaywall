@@ -41,10 +41,10 @@ final class Credits
     ) {
     }
 
-    /** @return bool whether the grant was new */
+    /** @return bool whether the grant was new; never for an environment outside `orders.environments` */
     public function grant(CreditGrant $grant): bool
     {
-        if ($grant->userId <= 0 || $grant->quantity <= 0) {
+        if ($grant->userId <= 0 || $grant->quantity <= 0 || !in_array($grant->environment, $this->entitlements->environments(), true)) {
             return false;
         }
 
@@ -144,7 +144,8 @@ final class Credits
 
     private function open(int $userId): \Illuminate\Database\Query\Builder
     {
-        return $this->db->table(self::TABLE)->where('user_id', $userId)->where('period_end', '>', self::format($this->now()))
+        return $this->db->table(self::TABLE)->where('user_id', $userId)->whereIn('environment', $this->entitlements->environments())
+            ->where('period_end', '>', self::format($this->now()))
             ->where('period_start', '<=', self::format($this->now()));
     }
 
