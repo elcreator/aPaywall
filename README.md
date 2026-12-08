@@ -15,8 +15,10 @@ ads for the lowest level and output that is safe to cache.
   needs.
 - **House ads.** A slot renders a local chunk, picture or text for readers below `hide_from`, and no markup at all from
   that level on. No external scripts, trackers or requests are involved.
-- **Cache safety.** Level-dependent responses get `Cache-Control: private` and `Vary: Cookie`, and the core does not
-  answer them with 304. With `cache_type = 2`, the reader's level becomes part of the page cache key.
+- **Cache safety.** Level-dependent responses get `Cache-Control: private, no-cache, must-revalidate, max-age=0`
+  (`no-store` kept when set; any `max-age`, `s-maxage`, `immutable` dropped) and `Vary: Cookie`, and the core does not
+  answer them with 304. With `cache_type = 2`, the reader's level and whether they are signed in become part of the page
+  cache key.
 
 Requirements: PHP 8.3+ and Evolution CMS 3.5.9+.
 

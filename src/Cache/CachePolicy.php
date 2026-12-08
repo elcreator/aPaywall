@@ -79,20 +79,10 @@ final class CachePolicy
             }
         }
 
-        $directives = [];
-        foreach (explode(',', (string) $cacheControl) as $directive) {
-            $directive = trim($directive);
-            $key = strtolower(explode('=', $directive, 2)[0]);
-
-            if ($directive === '' || in_array($key, ['public', 'private', 's-maxage', 'proxy-revalidate'], true)) {
-                continue;
-            }
-            $directives[] = $directive;
-        }
-
-        if ($directives === []) {
-            $directives[] = 'no-cache';
-        }
+        // Nothing upstream may keep a level-dependent response fresh (max-age, s-maxage, immutable, stale-*):
+        // the browser revalidates every time, and no-store stays when something asked for it.
+        $noStore = preg_match('/(^|,)\s*no-store\s*(,|$)/i', (string) $cacheControl) === 1;
+        $directives = [...($noStore ? ['no-store'] : []), 'no-cache', 'must-revalidate', 'max-age=0'];
 
         $varyList = array_values(array_filter(array_map('trim', explode(',', (string) $vary)), static fn ($v) => $v !== ''));
 
@@ -106,9 +96,13 @@ final class CachePolicy
         ];
     }
 
-    /** The core's page cache key with the reader's level, for sites that cache whole pages per level. */
-    public static function pageCacheKey(string $hash, string $levelCode): string
+    /**
+     * The core's page cache key with the reader's level and whether they are signed in (a visitor and
+     * a signed-in reader at the lowest level see different upgrade blocks), for sites that cache
+     * whole pages per level.
+     */
+    public static function pageCacheKey(string $hash, string $levelCode, bool $signedIn): string
     {
-        return $hash . '_paywall-' . $levelCode;
+        return $hash . '_paywall-' . ($signedIn ? 'user' : 'guest') . '-' . $levelCode;
     }
 }

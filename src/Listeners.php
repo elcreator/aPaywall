@@ -67,7 +67,8 @@ final class Listeners
         }
 
         $this->guard(function () use (&$params) {
-            $params['hash'] = CachePolicy::pageCacheKey((string) $params['hash'], $this->app->make(Paywall::class)->level());
+            $paywall = $this->app->make(Paywall::class);
+            $params['hash'] = CachePolicy::pageCacheKey((string) $params['hash'], $paywall->level(), !$paywall->isGuest());
         });
     }
 

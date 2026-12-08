@@ -58,9 +58,9 @@ return [
     ],
 
     'cache' => [
-        // Cache-Control: private and Vary: Cookie on every response that shows something level-dependent.
+        // Cache-Control: private, no-cache, must-revalidate, max-age=0 and Vary: Cookie on every level-dependent response.
         'headers' => true,
-        // With cache_type = 2, add the reader's level to the page cache key, so whole pages may be cached per level.
+        // With cache_type = 2, add the reader's level and sign-in state to the page cache key.
         'page_key' => true,
     ],
 ];

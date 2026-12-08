@@ -18,14 +18,17 @@ function pwMakePageCacheKey(string $hash): string
     return empty($tmp) ? $hash : $tmp;
 }
 
-it('merges private into Cache-Control and Cookie into Vary', function () {
-    expect(CachePolicy::headers([]))->toBe(['Cache-Control: private, no-cache', 'Vary: Cookie'])
+it('makes level-dependent responses private and always revalidated, with Vary: Cookie', function () {
+    expect(CachePolicy::headers([]))->toBe(['Cache-Control: private, no-cache, must-revalidate, max-age=0', 'Vary: Cookie'])
         ->and(CachePolicy::headers(['Cache-Control: no-store, no-cache, must-revalidate', 'Content-Type: text/html']))
-        ->toBe(['Cache-Control: private, no-store, no-cache, must-revalidate', 'Vary: Cookie'])
-        ->and(CachePolicy::headers(['cache-control: public, max-age=600, s-maxage=3600', 'Vary: Accept-Encoding']))
-        ->toBe(['Cache-Control: private, max-age=600', 'Vary: Accept-Encoding, Cookie'])
-        ->and(CachePolicy::headers(['Vary: cookie']))->toBe(['Cache-Control: private, no-cache', 'Vary: cookie'])
-        ->and(CachePolicy::headers(['Vary: *']))->toBe(['Cache-Control: private, no-cache', 'Vary: *']);
+        ->toBe(['Cache-Control: private, no-store, no-cache, must-revalidate, max-age=0', 'Vary: Cookie'])
+        ->and(CachePolicy::headers(['Cache-Control: public, max-age=3600', 'Vary: Accept-Encoding']))
+        ->toBe(['Cache-Control: private, no-cache, must-revalidate, max-age=0', 'Vary: Accept-Encoding, Cookie'])
+        ->and(CachePolicy::headers(['cache-control: public, max-age=600, s-maxage=3600, immutable, stale-while-revalidate=60']))
+        ->toBe(['Cache-Control: private, no-cache, must-revalidate, max-age=0', 'Vary: Cookie'])
+        ->and(CachePolicy::headers(['Cache-Control: max-age=3600, No-Store']))->toBe(['Cache-Control: private, no-store, no-cache, must-revalidate, max-age=0', 'Vary: Cookie'])
+        ->and(CachePolicy::headers(['Vary: cookie']))->toBe(['Cache-Control: private, no-cache, must-revalidate, max-age=0', 'Vary: cookie'])
+        ->and(CachePolicy::headers(['Vary: *']))->toBe(['Cache-Control: private, no-cache, must-revalidate, max-age=0', 'Vary: *']);
 });
 
 it('sends the headers on the first mark and again on apply, and only when marked', function () {
@@ -50,7 +53,7 @@ it('sends the headers on the first mark and again on apply, and only when marked
 
     expect($policy->isMarked())->toBeTrue()
         ->and($disabled)->toBe(1)
-        ->and(array_unique($sent))->toBe(['Cache-Control: private, no-store', 'Vary: Cookie']);
+        ->and(array_unique($sent))->toBe(['Cache-Control: private, no-store, no-cache, must-revalidate, max-age=0', 'Vary: Cookie']);
 
     $off = new CachePolicy(static function () use (&$sent) {
         $sent[] = 'never';
@@ -67,11 +70,11 @@ it('adds the reader level to the page cache key when cache_type is 2', function 
     expect(pwMakePageCacheKey('12'))->toBe('12');
 
     PwState::$site->config['cache_type'] = 2;
-    expect(pwMakePageCacheKey('12_abc'))->toBe('12_abc_paywall-' . $codes[0]);
+    expect(pwMakePageCacheKey('12_abc'))->toBe('12_abc_paywall-guest-' . $codes[0]);
 
     PwState::$site->userId = pwUserAt($config, end($codes));
     app(Elcreator\aPaywall\Paywall::class)->forget();
-    expect(pwMakePageCacheKey('12_abc'))->toBe('12_abc_paywall-' . end($codes))
+    expect(pwMakePageCacheKey('12_abc'))->toBe('12_abc_paywall-user-' . end($codes))
         ->and(PwState::$headers)->toContain('Vary: Cookie');
 })->with(pwLevelSets());
 
@@ -99,5 +102,26 @@ it('applies the headers again on OnWebPagePrerender', function () {
 
     paywall()->level();
     app('events')->dispatch('evolution.OnWebPagePrerender', [[]]);
-    expect(PwState::$headers)->toBe(['Cache-Control: private, no-cache', 'Vary: Cookie', 'Cache-Control: private, no-cache', 'Vary: Cookie']);
+    expect(PwState::$headers)->toBe(['Cache-Control: private, no-cache, must-revalidate, max-age=0', 'Vary: Cookie', 'Cache-Control: private, no-cache, must-revalidate, max-age=0', 'Vary: Cookie']);
 });
+
+it('keeps visitors and signed-in readers of the lowest level apart in the page cache key', function (array $config) {
+    pwBoot($config);
+    Listeners::register(PwState::$app['events'], PwState::$app);
+    PwState::$site->config['cache_type'] = 2;
+    $paywall = PwState::$app->make(Elcreator\aPaywall\Paywall::class);
+    $lowest = pwCodes($config)[0];
+
+    $guestKey = pwMakePageCacheKey('12');
+    $paywall->forget();
+    expect(pwMakePageCacheKey('12'))->toBe($guestKey)->toBe('12_paywall-guest-' . $lowest);
+
+    PwState::$site->userId = pwUserAt($config, $lowest);
+    $paywall->forget();
+    $userKey = pwMakePageCacheKey('12');
+    expect($userKey)->toBe('12_paywall-user-' . $lowest)->not->toBe($guestKey);
+
+    PwState::$site->userId = 0;
+    $paywall->forget();
+    expect(pwMakePageCacheKey('12'))->toBe($guestKey);
+})->with(pwLevelSets());

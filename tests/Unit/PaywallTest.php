@@ -55,7 +55,7 @@ it('marks the response level-dependent when the current reader is asked about', 
     expect(PwState::$headers)->toBe([]);
 
     $paywall->level();
-    expect(PwState::$headers)->toBe(['Cache-Control: private, no-cache', 'Vary: Cookie'])
+    expect(PwState::$headers)->toBe(['Cache-Control: private, no-cache, must-revalidate, max-age=0', 'Vary: Cookie'])
         ->and(PwState::$site->conditionalDisabled)->toBeTrue();
 })->with(pwLevelSets());
 
