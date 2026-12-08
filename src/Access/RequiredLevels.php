@@ -21,6 +21,9 @@ final class RequiredLevels
     /** @var array<int, string> */
     private array $memo = [];
 
+    /** @var array<int, true> private documents that no level's group may read */
+    private array $unopened = [];
+
     public function __construct(
         private readonly ConnectionInterface $db,
         private readonly Levels $levels,
@@ -56,6 +59,14 @@ final class RequiredLevels
         }
 
         return $out;
+    }
+
+    /** False for a private document that no configured level opens: no level can be offered for it. */
+    public function openedByLevel(int $id): bool
+    {
+        $this->forDocuments([$id]);
+
+        return !isset($this->unopened[$id]);
     }
 
     /**
@@ -121,8 +132,13 @@ final class RequiredLevels
                 });
 
             foreach ($private as $id) {
-                $byGroup = $this->levels->lowestGrantedBy($groups[$id] ?? []) ?? $this->levels->highest();
-                $out[$id] = $this->levels->max($out[$id], $byGroup);
+                $byGroup = $this->levels->lowestGrantedBy($groups[$id] ?? []);
+
+                if ($byGroup === null) {
+                    $this->unopened[$id] = true;
+                }
+
+                $out[$id] = $this->levels->max($out[$id], $byGroup ?? $this->levels->highest());
             }
         }
 

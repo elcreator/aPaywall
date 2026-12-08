@@ -1,0 +1,157 @@
+<?php
+
+use Elcreator\aPaywall\Access\AccessRevision;
+use Elcreator\aPaywall\Console\CheckCommand;
+use Elcreator\aPaywall\Content\RefusedPage;
+use Elcreator\aPaywall\Listeners;
+use Elcreator\aPaywall\Paywall;
+use Elcreator\aPaywall\Support\EvoSite;
+use Elcreator\aPaywall\Support\Site;
+use Elcreator\aPaywall\aPaywallServiceProvider;
+use EvolutionCMS\Models\MemberGroup;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
+use Symfony\Component\Console\Input\ArrayInput;
+use Symfony\Component\Console\Output\BufferedOutput;
+
+it('reads the request from the core', function () {
+    pwBoot(pwLevelSets()['two levels'][0]);
+    $site = new EvoSite();
+    $core = evo();
+
+    PaywallTestCore::$webUser = 42;
+    PaywallTestCore::$config = ['cache_type' => 2];
+    PaywallTestCore::$chunks = ['ad' => '<b>[+slot+]</b>'];
+    $core->documentObject = ['id' => 5, 'content' => 'Body'];
+
+    expect($site->userId())->toBe(42)
+        ->and($site->document())->toBe(['id' => 5, 'content' => 'Body'])
+        ->and($site->config('cache_type'))->toBe(2)
+        ->and($site->chunk('ad'))->toBe('<b>[+slot+]</b>')
+        ->and($site->chunk('missing'))->toBeNull()
+        ->and($site->chunk(''))->toBeNull()
+        ->and($site->parse('<b>[+slot+]</b>', ['slot' => 'top']))->toBe('<b>top</b>')
+        ->and($site->url(7, ['refurl' => '/a b/']))->toBe('/page-7.html?refurl=%2Fa+b%2F')
+        ->and($site->url('7'))->toBe('/page-7.html')
+        ->and($site->url(0))->toBe('')
+        ->and($site->url('/plans/', ['x' => 1]))->toBe('/plans/?x=1')
+        ->and($site->url('/plans/?a=1', ['x' => 1]))->toBe('/plans/?a=1&x=1')
+        ->and($site->url('https://example.com/'))->toBe('')
+        ->and($site->url('//example.com/'))->toBe('')
+        ->and($site->url('javascript:alert(1)'))->toBe('');
+
+    $site->disableConditional();
+    $site->logWarning('Bad <level>');
+    expect($core->useConditional)->toBeFalse()
+        ->and(PaywallTestCore::$events)->toBe([[0, 2, 'Bad &lt;level&gt;', 'aPaywall']]);
+
+    PaywallTestCore::$webUser = 0;
+    expect($site->userId())->toBe(0);
+});
+
+it('knows when the page is being built for the page cache', function () {
+    pwBoot(pwLevelSets()['two levels'][0]);
+    $site = new EvoSite();
+    $core = evo();
+
+    // First parse of a cacheable page with the cache on: what a cached snippet call would store.
+    PaywallTestCore::$config = ['enable_cache' => 1];
+    $core->documentGenerated = 1;
+    $core->documentObject = ['cacheable' => 1];
+    $core->documentOutput = null;
+    expect($site->buildingPageCache())->toBeTrue();
+
+    // The uncached pass runs in outputContent(), which sets documentOutput first.
+    $core->documentOutput = '<html>…';
+    expect($site->buildingPageCache())->toBeFalse();
+
+    $core->documentOutput = null;
+    $core->documentObject = ['cacheable' => 0];
+    expect($site->buildingPageCache())->toBeFalse();
+
+    $core->documentObject = ['cacheable' => 1];
+    $core->documentGenerated = 0;
+    expect($site->buildingPageCache())->toBeFalse();
+
+    $core->documentGenerated = 1;
+    PaywallTestCore::$config = ['enable_cache' => 0];
+    expect($site->buildingPageCache())->toBeFalse();
+});
+
+it('finds only published documents', function () {
+    pwBoot(pwLevelSets()['two levels'][0]);
+    $site = new EvoSite();
+    $doc = pwDocument('Published', 'x');
+    $draft = pwDocument('Draft', 'x', null, false, [], false);
+
+    expect($site->publishedDocument($doc))->toBe(['id' => $doc, 'title' => 'Published', 'url' => '/page-' . $doc . '.html'])
+        ->and($site->publishedDocument($draft))->toBeNull()
+        ->and($site->publishedDocument(0))->toBeNull();
+});
+
+it('registers and boots on the container, adding the snippets and listeners', function () {
+    $config = pwLevelSets()['five levels'][0];
+    pwBoot($config);
+    $app = PwState::$app;
+    $app->instance('config', new Illuminate\Config\Repository([]));
+
+    $provider = new aPaywallServiceProvider($app);
+    $provider->register();
+    $provider->boot();
+
+    expect(array_keys(PaywallTestCore::$snippets))->toBe(['aPaywallContent', 'aPaywallUpsell', 'aPaywallAds', 'aPaywallLock', 'aPaywallLevel'])
+        ->and(config('cms.settings.aPaywall.tv'))->toBe('access_level')
+        ->and(config('cms.settings.aPaywall.levels'))->toHaveCount(3)
+        ->and($app->make(Site::class))->toBe(PwState::$site)
+        ->and($app['events']->hasListeners('evolution.OnWebPageInit'))->toBeTrue()
+        ->and($app['events']->hasListeners('evolution.OnMakePageCacheKey'))->toBeTrue()
+        ->and($app['events']->hasListeners('eloquent.created: ' . Listeners::MEMBER_GROUP))->toBeTrue();
+
+    // The example levels of the shipped configuration are in force now.
+    expect(PaywallTestCore::$snippets['aPaywallLevel'](['field' => 'label']))->toBe($app->make(Paywall::class)->levels()->lowest()->label);
+});
+
+it('checks the levels against the EVO groups from the command line', function (array $levels, int $exit, string $expected) {
+    pwBoot(pwLevelSets()['five levels'][0]);
+    PwState::$app->make('config')->set('cms.settings.aPaywall.levels', $levels);
+    DB::table('membergroup_names')->where('name', 'Team admins')->delete();
+
+    $command = new CheckCommand();
+    $command->setLaravel(PwState::$app);
+    $output = new BufferedOutput();
+
+    expect($command->run(new ArrayInput([]), $output))->toBe($exit)
+        ->and($output->fetch())->toContain($expected);
+})->with([
+    'valid' => [[['code' => 'basic', 'rank' => 0], ['code' => 'plus', 'rank' => 1, 'group' => 'Plus readers']], 0, 'aPaywall: 2 levels, lowest first: basic < plus.'],
+    'missing group' => [pwLevelSets()['five levels'][0], 1, 'level "team": EVO user group "Team admins" does not exist'],
+    'invalid' => [[['code' => 'basic', 'rank' => 0], ['code' => 'plus', 'rank' => 0, 'group' => 'Plus readers']], 1, 'rank 0 is used by more than one level'],
+]);
+
+it('keeps pages and user saves working before the migration has run', function () {
+    $config = pwLevelSets()['two levels'][0];
+    pwBoot($config);
+    Listeners::register(PwState::$app['events'], PwState::$app);
+    Schema::drop(AccessRevision::TABLE);
+    $user = pwUserAt($config, 'member');
+    $_SESSION = ['webValidated' => 1, 'webInternalKey' => $user, 'webDocgroups' => [1]];
+
+    PwState::$app['events']->dispatch('evolution.OnWebPageInit', [[]]);
+    PwState::$app['events']->dispatch('evolution.OnUserFormSave', [['userid' => $user]]);
+    MemberGroup::query()->create(['user_group' => pwGroup('Newsletter'), 'member' => $user]);
+
+    expect($_SESSION['webDocgroups'])->toBe([1])
+        ->and(PwState::$site->warnings)->toHaveCount(3)
+        ->and(PwState::$site->warnings[0])->toStartWith('aPaywall: ');
+    unset($_SESSION);
+});
+
+it('names no private document that no level opens on the unauthorized page', function () {
+    $config = pwLevelSets()['two levels'][0];
+    pwBoot($config);
+    $staff = pwDocument('Staff handbook', 'x', null, true, [98]);
+
+    expect(PwState::$app->make(RefusedPage::class)->render((string) $staff))
+        ->not->toContain('Staff handbook')
+        ->toContain('data-paywall-level="member"');
+});

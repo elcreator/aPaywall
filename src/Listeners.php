@@ -46,7 +46,7 @@ final class Listeners
             return;
         }
 
-        $this->app->make(SessionRefresher::class)->refresh($_SESSION);
+        $this->guard(fn () => $this->app->make(SessionRefresher::class)->refresh($_SESSION));
     }
 
     /**
@@ -73,7 +73,7 @@ final class Listeners
 
     public function onWebPagePrerender(): void
     {
-        $this->app->make(CachePolicy::class)->apply();
+        $this->guard(fn () => $this->app->make(CachePolicy::class)->apply());
     }
 
     /** @param array<string, mixed> $params */
@@ -82,7 +82,7 @@ final class Listeners
         $id = is_array($params) ? (int) ($params['userid'] ?? $params['id'] ?? 0) : 0;
 
         if ($id > 0) {
-            $this->app->make(AccessRevision::class)->bump($id);
+            $this->guard(fn () => $this->app->make(AccessRevision::class)->bump($id));
         }
     }
 
@@ -91,13 +91,13 @@ final class Listeners
         $member = is_object($model) ? (int) ($model->member ?? 0) : 0;
 
         if ($member > 0) {
-            $this->app->make(AccessRevision::class)->bump($member);
+            $this->guard(fn () => $this->app->make(AccessRevision::class)->bump($member));
         }
     }
 
     public function onGroupAccessChanged(): void
     {
-        $this->app->make(AccessRevision::class)->bumpAll();
+        $this->guard(fn () => $this->app->make(AccessRevision::class)->bumpAll());
     }
 
     private function setting(string $key, mixed $default): mixed
@@ -105,13 +105,22 @@ final class Listeners
         return config('cms.settings.' . aPaywallServiceProvider::NAME . '.' . $key, $default);
     }
 
-    /** A broken level configuration must not break the page; it is logged and the step skipped. */
+    /**
+     * A broken level configuration or a missing table (before `artisan migrate`) must not break a
+     * page or a user save: the step is logged and skipped.
+     */
     private function guard(\Closure $step): void
     {
         try {
             $step();
-        } catch (InvalidLevelConfig $e) {
-            $this->app->make(Site::class)->logWarning($e->getMessage());
+        } catch (\Throwable $e) {
+            $message = $e instanceof InvalidLevelConfig ? $e->getMessage() : 'aPaywall: ' . $e->getMessage();
+
+            try {
+                $this->app->make(Site::class)->logWarning($message);
+            } catch (\Throwable) {
+                // Nothing left to report to.
+            }
         }
     }
 }

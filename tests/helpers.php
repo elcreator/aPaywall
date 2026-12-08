@@ -62,7 +62,7 @@ final class PwState
  */
 function pwBoot(array $levels, array $settings = []): Container
 {
-    $app = new Container();
+    $app = new PaywallTestContainer();
     Container::setInstance($app);
     Facade::clearResolvedInstances();
     Facade::setFacadeApplication($app);
@@ -95,6 +95,7 @@ function pwBoot(array $levels, array $settings = []): Container
         (require $file)->up();
     }
 
+    PaywallTestCore::reset();
     PwState::$app = $app;
     PwState::$site = new FakeSite();
     PwState::$headers = [];

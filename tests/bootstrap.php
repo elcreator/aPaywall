@@ -45,13 +45,85 @@ final class PaywallTestCore
         self::$snippets[$namespace . $name] = $code;
     }
 
+    /** @var array<string, mixed> */
+    public static array $config = [];
+
+    public static int $webUser = 0;
+
+    /** @var array<string, string> */
+    public static array $chunks = [];
+
+    /** @var list<array{int, int, string, string}> */
+    public static array $events = [];
+
+    public array $documentObject = [];
+
+    public $documentGenerated = null;
+
+    public $documentOutput = null;
+
+    public bool $useConditional = true;
+
+    public static function reset(): void
+    {
+        // evo() keeps the first instance in a global, so the instance stays and its state is reset.
+        $core = self::$instance ??= new self();
+        $core->documentObject = [];
+        $core->documentGenerated = null;
+        $core->documentOutput = null;
+        $core->useConditional = true;
+        self::$config = [];
+        self::$webUser = 0;
+        self::$chunks = [];
+        self::$events = [];
+        self::$snippets = [];
+    }
+
     public function getConfig($key, $default = null)
     {
-        return $default;
+        return self::$config[$key] ?? $default;
+    }
+
+    public function getLoginUserID($context = '')
+    {
+        return $context === 'web' && self::$webUser > 0 ? self::$webUser : false;
+    }
+
+    public function getChunk($name)
+    {
+        return self::$chunks[$name] ?? null;
+    }
+
+    public function parseText($tpl = '', $ph = [], $left = '[+', $right = '+]', $execModifier = true)
+    {
+        foreach ($ph as $key => $value) {
+            $tpl = str_replace($left . $key . $right, (string) $value, $tpl);
+        }
+
+        return $tpl;
+    }
+
+    public function makeUrl($id, $alias = '', $args = '', $scheme = '')
+    {
+        return '/page-' . (int) $id . '.html' . ($args === '' ? '' : '?' . $args);
+    }
+
+    public function logEvent($evtid, $type, $msg, $source = 'Parser')
+    {
+        self::$events[] = [(int) $evtid, (int) $type, (string) $msg, (string) $source];
     }
 }
 
 define('EVO_CLASS', PaywallTestCore::class);
+
+/** The test container; console commands ask the application whether tests are running. */
+final class PaywallTestContainer extends \Illuminate\Container\Container
+{
+    public function runningUnitTests(): bool
+    {
+        return true;
+    }
+}
 
 require __DIR__ . '/Support/FakeSite.php';
 require __DIR__ . '/helpers.php';

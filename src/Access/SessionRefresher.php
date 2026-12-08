@@ -12,7 +12,8 @@ namespace Elcreator\aPaywall\Access;
  */
 final class SessionRefresher
 {
-    public const SESSION_KEY = 'aPaywall.revision';
+    /** Without a dot: the core's session proxy treats dotted keys as nested ones. */
+    public const SESSION_KEY = 'aPaywallRevision';
 
     public function __construct(
         private readonly AccessRevision $revisions,
