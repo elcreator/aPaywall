@@ -115,7 +115,8 @@ final class DownloadsBlock
 
     private function notice(mixed $result): string
     {
-        $known = [Credits::SPENT, Credits::NO_CREDITS, Credits::ALREADY_AVAILABLE, Credits::NOT_CREDITABLE, Credits::UNKNOWN, Credits::GUEST];
+        $known = [Credits::SPENT, Credits::NO_CREDITS, Credits::ALREADY_AVAILABLE, Credits::NOT_CREDITABLE, Credits::UNKNOWN, Credits::GUEST,
+            CreditController::EXPIRED, CreditController::UNAVAILABLE];
 
         if (!is_string($result) || !in_array($result, $known, true)) {
             return '';

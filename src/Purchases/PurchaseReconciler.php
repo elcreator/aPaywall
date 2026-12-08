@@ -56,6 +56,12 @@ final class PurchaseReconciler
         return $this->revoke($source, $orderId, $environment, 0, 'refunded');
     }
 
+    /** The shop reports the order cancelled or deleted: its order rights end for good. */
+    public function ended(string $source, string $orderId, string $environment, string $reason): GrantReport
+    {
+        return $this->revoke($source, $orderId, $environment, 0, $reason);
+    }
+
     private function grant(PurchaseOrder $order): GrantReport
     {
         if ($this->orders->isRevoked($order->source, $order->id, $order->environment)) {

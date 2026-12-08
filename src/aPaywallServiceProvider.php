@@ -37,6 +37,7 @@ use Elcreator\aPaywall\Purchases\OrderPolicy;
 use Elcreator\aPaywall\Purchases\PurchaseOrders;
 use Elcreator\aPaywall\Purchases\PurchaseReconciler;
 use Elcreator\aPaywall\Purchases\Rights;
+use Elcreator\aPaywall\Purchases\ShopOrderEvents;
 use Elcreator\aPaywall\Support\EvoSite;
 use Elcreator\aPaywall\Support\Site;
 use Elcreator\aPaywall\Support\TvSync;
@@ -126,7 +127,7 @@ class aPaywallServiceProvider extends ServiceProvider
         }
     }
 
-    /** sCommerce checkout hooks, by event name: sCommerce classes are never loaded. */
+    /** sCommerce checkout and order hooks, by event name: sCommerce classes are never loaded. */
     public static function listenToShop(Dispatcher $events, Container $app): void
     {
         $events->listen('sCommerce.CheckoutValidationRules', static function ($payload) use ($app): void {
@@ -145,6 +146,14 @@ class aPaywallServiceProvider extends ServiceProvider
                 $app->make(CheckoutGuard::class)->created($payload);
             }
         });
+        // Also without aFina, and for a force-deleted order, whose row aFina can no longer read.
+        foreach (['sCommerce.OrderCancelled' => 'cancelled', 'sCommerce.OrderDeleted' => 'deleted'] as $event => $reason) {
+            $events->listen($event, static function ($payload) use ($app, $reason): void {
+                if (is_array($payload)) {
+                    $app->make(ShopOrderEvents::class)->ended($payload, $reason);
+                }
+            });
+        }
     }
 
     /** The services; also used by the tests with their own Site. */
@@ -299,12 +308,35 @@ class aPaywallServiceProvider extends ServiceProvider
             $app->make(Consents::class),
             $app->make(Site::class),
         ));
-        $app->singleton(WaiverField::class, static fn ($app) => new WaiverField($app->make(WithdrawalSettings::class)));
+        $app->singleton(WaiverField::class, static fn ($app) => new WaiverField(
+            $app->make(WithdrawalSettings::class),
+            $app->make(CheckoutGuard::class),
+            $app->make(Site::class),
+            $app->make(CachePolicy::class),
+            static function () use ($app): ?array {
+                // sCommerce binds its cart as `sCart`; no cart, no guess.
+                if (!$app->bound('sCart')) {
+                    return null;
+                }
+
+                try {
+                    $items = $app->make('sCart')->getMiniCart()['items'] ?? null;
+                } catch (\Throwable) {
+                    return null;
+                }
+
+                return is_array($items) ? array_values($items) : null;
+            },
+        ));
+        $app->singleton(ShopOrderEvents::class, static fn ($app) => new ShopOrderEvents(
+            static fn () => $app->make(PurchaseReconciler::class),
+            $app->make(Site::class),
+        ));
     }
 
     /**
-     * The snippet bodies, by name. Each takes the snippet parameters; a broken level configuration
-     * gives an empty string (never the full text) and a warning in the event log.
+     * The snippet bodies, by name. Each takes the snippet parameters; a broken configuration or any
+     * other failure gives an empty string (never the full text) and a warning in the event log.
      *
      * @return array<string, \Closure(array<string, mixed>): string>
      */
@@ -316,6 +348,11 @@ class aPaywallServiceProvider extends ServiceProvider
                     return $render(is_array($params) ? $params : []);
                 } catch (InvalidLevelConfig|InvalidProductConfig $e) {
                     $app->make(Site::class)->logWarning($e->getMessage());
+
+                    return '';
+                } catch (\Throwable $e) {
+                    // E.g. before `artisan migrate` or with a malformed download key: nothing rather than a broken page.
+                    $app->make(Site::class)->logWarning('aPaywall: ' . $e->getMessage());
 
                     return '';
                 }

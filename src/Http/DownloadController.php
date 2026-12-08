@@ -27,19 +27,26 @@ final class DownloadController
 
     public function __invoke(#[\SensitiveParameter] string $token): Response
     {
-        if (isset($_SESSION) && is_array($_SESSION)) {
-            $this->refresher->refresh($_SESSION);
-        }
+        try {
+            if (isset($_SESSION) && is_array($_SESSION)) {
+                $this->refresher->refresh($_SESSION);
+            }
 
-        $target = $this->downloads->resolve($token, $this->site->userId());
+            $target = $this->downloads->resolve($token, $this->site->userId());
 
-        if ($target === null) {
+            if ($target === null) {
+                return self::plain(403, 'Forbidden');
+            }
+
+            $store = $this->store instanceof \Closure ? ($this->store = ($this->store)()) : $this->store;
+            $size = $store->size($target['path']);
+            $stream = $size === null ? null : $store->stream($target['path']);
+        } catch (\Throwable $e) {
+            // Before the migration, with a broken configuration or key: refused like any other request.
+            $this->site->logWarning('aPaywall: a download was refused: ' . $e->getMessage());
+
             return self::plain(403, 'Forbidden');
         }
-
-        $store = $this->store instanceof \Closure ? ($this->store = ($this->store)()) : $this->store;
-        $size = $store->size($target['path']);
-        $stream = $size === null ? null : $store->stream($target['path']);
 
         if ($stream === null) {
             $this->site->logWarning('aPaywall: file "' . $target['key'] . '" of ' . $target['product']->sku . ' is missing from the download store.');

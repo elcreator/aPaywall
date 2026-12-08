@@ -39,6 +39,8 @@ it('listens to the sCommerce checkout by event name on boot', function () {
     expect($app['events']->hasListeners('sCommerce.CheckoutValidationRules'))->toBeTrue()
         ->and($app['events']->hasListeners('sCommerce.BeforeOrderCreate'))->toBeTrue()
         ->and($app['events']->hasListeners('sCommerce.OrderCreated'))->toBeTrue()
+        ->and($app['events']->hasListeners('sCommerce.OrderCancelled'))->toBeTrue()
+        ->and($app['events']->hasListeners('sCommerce.OrderDeleted'))->toBeTrue()
         ->and(config('cms.settings.aPaywall.withdrawal.period_days'))->toBe(14)
         ->and(config('cms.settings.aPaywall.orders.environments'))->toBe(['live']);
 });

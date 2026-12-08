@@ -91,7 +91,6 @@ final class FakeSite implements Site
 
     public string $requestUri = '/account/';
 
-    public string $csrf = 'csrf-test-token';
 
     public function routeUrl(string $path): string
     {
@@ -105,6 +104,10 @@ final class FakeSite implements Site
 
     public function csrfToken(): string
     {
-        return $this->csrf;
+        if (!isset($_SESSION) || !is_array($_SESSION)) {
+            return '';
+        }
+
+        return Elcreator\aPaywall\Http\FormToken::issue($_SESSION);
     }
 }

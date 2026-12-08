@@ -34,6 +34,8 @@ return [
     'credits_result_not_creditable' => 'This item cannot be had for a credit.',
     'credits_result_unknown_product' => 'This item does not exist.',
     'credits_result_guest' => 'Sign in to use your download credits.',
+    'credits_result_expired' => 'The form has expired. Please try again.',
+    'credits_result_unavailable' => 'Credits cannot be used right now. Please try again later.',
 
     'withdrawal_label' => 'I want access to the digital content right away and acknowledge that I thereby lose my :days-day right of withdrawal.',
     'withdrawal_required' => 'Please confirm that you want the digital content right away and give up the :days-day right of withdrawal.',

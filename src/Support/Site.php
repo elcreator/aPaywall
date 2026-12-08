@@ -44,6 +44,6 @@ interface Site
     /** The path and query of the current request. */
     public function requestUri(): string;
 
-    /** The session's CSRF token for forms posting to the package's routes; '' when there is none. */
+    /** The session's token for forms posting to the package's routes (Http\FormToken); '' without a session. */
     public function csrfToken(): string;
 }

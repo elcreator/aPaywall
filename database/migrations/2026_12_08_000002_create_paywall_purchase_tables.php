@@ -60,8 +60,9 @@ return new class extends Migration
                 $table->string('environment', 8)->default('live');
                 $table->unsignedInteger('quantity');
                 $table->unsignedInteger('spent')->default(0);
-                $table->timestamp('period_start')->nullable();
-                $table->timestamp('period_end')->nullable();
+                // UTC wall time: dateTime, which no database converts to its session time zone.
+                $table->dateTime('period_start')->nullable();
+                $table->dateTime('period_end')->nullable();
                 $table->timestamp('created_at')->nullable();
                 $table->index(['user_id', 'period_end'], 'paywall_credit_grants_user_index');
             });

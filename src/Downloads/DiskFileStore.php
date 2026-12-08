@@ -4,7 +4,7 @@ namespace Elcreator\aPaywall\Downloads;
 
 use Illuminate\Contracts\Filesystem\Filesystem;
 
-/** Files on a Laravel filesystem disk, e.g. one an aMount mount provides. */
+/** Files on a Laravel filesystem disk, e.g. S3. */
 final class DiskFileStore implements FileStore
 {
     /** @param Filesystem|\Closure(): Filesystem $disk */

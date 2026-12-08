@@ -10,6 +10,7 @@ use Elcreator\aPaywall\Downloads\LinkSigner;
 use Elcreator\aPaywall\Downloads\LocalFileStore;
 use Elcreator\aPaywall\Http\CreditController;
 use Elcreator\aPaywall\Http\DownloadController;
+use Elcreator\aPaywall\Http\FormToken;
 use Elcreator\aPaywall\Purchases\PurchaseReconciler;
 use Illuminate\Support\Facades\DB;
 use Symfony\Component\HttpFoundation\Response;
@@ -235,7 +236,7 @@ it('offers products for credits with a CSRF form returning to the page', functio
         ->not->toContain('paywall-credit-offer" data-sku="PACK-BETA"')
         ->not->toContain('paywall-credit-offer" data-sku="RAW-ONE"')
         ->toContain('action="/paywall/credit"')
-        ->toContain('name="_token" value="csrf-test-token"')
+        ->toContain('name="_token" value="' . $_SESSION[FormToken::SESSION_KEY] . '"')
         ->toContain('name="return" value="/account/?tab=1&amp;"')
         ->toContain('Get with credit');
 });
@@ -246,10 +247,16 @@ it('spends a credit from the form and returns to a site path only', function () 
     pwSignIn($user);
     pwCredits($user, 1);
     $controller = PwState::$app->make(CreditController::class);
+    $token = FormToken::issue($_SESSION);
 
-    $spent = $controller(['sku' => 'pack-alpha', 'return' => '/account/?tab=1&paywall_credit=x#top']);
-    $again = $controller(['sku' => 'PACK-BETA', 'return' => 'https://evil.example/']);
-    $odd = $controller(['sku' => ['x'], 'return' => '//evil.example/']);
+    // A cross-site post carries no token, or a wrong one: nothing is spent.
+    expect($controller(['sku' => 'PACK-ALPHA'])->headers->get('Location'))->toBe('/?paywall_credit=expired')
+        ->and($controller(['sku' => 'PACK-ALPHA', '_token' => str_repeat('0', 64)])->headers->get('Location'))->toBe('/?paywall_credit=expired')
+        ->and(PwState::$app->make(Credits::class)->balance($user))->toBe(1);
+
+    $spent = $controller(['sku' => 'pack-alpha', '_token' => $token, 'return' => '/account/?tab=1&paywall_credit=x#top']);
+    $again = $controller(['sku' => 'PACK-BETA', '_token' => $token, 'return' => 'https://evil.example/']);
+    $odd = $controller(['sku' => ['x'], '_token' => $token, 'return' => '//evil.example/']);
 
     expect($spent->getStatusCode())->toBe(303)
         ->and($spent->headers->get('Location'))->toBe('/account/?tab=1&paywall_credit=spent')
@@ -258,5 +265,37 @@ it('spends a credit from the form and returns to a site path only', function () 
         ->and(PwState::$app->make(Credits::class)->balance($user))->toBe(0);
 
     pwSignIn(0);
-    expect($controller(['sku' => 'PACK-BETA'])->headers->get('Location'))->toBe('/?paywall_credit=guest');
+    $_SESSION = [];
+    expect($controller(['sku' => 'PACK-BETA', '_token' => FormToken::issue($_SESSION)])->headers->get('Location'))->toBe('/?paywall_credit=guest');
+});
+
+it('refuses downloads and credits and renders nothing before the migration has run', function () {
+    pwShop(pwLevelSets()['two levels'][0], ['downloads' => ['key' => '']]);
+    $user = pwUser();
+    pwSignIn($user);
+    $url = '/paywall/download/' . (new LinkSigner(static fn () => str_repeat('k', 32)))->token($user, 'PACK-ALPHA', 'zip', 60);
+
+    foreach (['paywall_entitlements', 'paywall_orders', 'paywall_credit_grants', 'paywall_withdrawal_consents', 'paywall_secrets'] as $table) {
+        Illuminate\Support\Facades\Schema::drop($table);
+    }
+
+    $snippets = Elcreator\aPaywall\aPaywallServiceProvider::snippets(PwState::$app);
+    $credit = PwState::$app->make(CreditController::class)(['sku' => 'PACK-ALPHA', '_token' => FormToken::issue($_SESSION)]);
+
+    expect($snippets['aPaywallDownloads'](['credit' => '1']))->toBe('')
+        ->and(pwDownload($url)[0]->getStatusCode())->toBe(403)
+        ->and($credit->headers->get('Location'))->toBe('/?paywall_credit=unavailable')
+        ->and(PwState::$site->warnings)->toHaveCount(3)
+        ->and(PwState::$site->warnings[0])->toStartWith('aPaywall: ');
+});
+
+it('refuses a download whose key is malformed with the same 403', function () {
+    pwShop(pwLevelSets()['two levels'][0], ['downloads' => ['key' => 'not-a-key']]);
+    $user = pwUser();
+    pwSignIn($user);
+    pwBuy($user, ['PACK-ALPHA']);
+
+    expect(pwDownload('/paywall/download/x.' . str_repeat('a', 43))[0]->getStatusCode())->toBe(403)
+        ->and(Elcreator\aPaywall\aPaywallServiceProvider::snippets(PwState::$app)['aPaywallDownloads']([]))->toBe('')
+        ->and(PwState::$site->warnings[0])->toContain('downloads.key must be 32 random bytes');
 });

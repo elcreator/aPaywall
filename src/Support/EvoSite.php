@@ -2,6 +2,7 @@
 
 namespace Elcreator\aPaywall\Support;
 
+use Elcreator\aPaywall\Http\FormToken;
 use Illuminate\Support\Facades\DB;
 
 /** Site on top of the Evolution CMS core. */
@@ -124,10 +125,10 @@ final class EvoSite implements Site
 
     public function csrfToken(): string
     {
-        try {
-            return function_exists('csrf_token') ? (string) csrf_token() : '';
-        } catch (\Throwable) {
+        if (!isset($_SESSION) || !is_array($_SESSION)) {
             return '';
         }
+
+        return FormToken::issue($_SESSION);
     }
 }

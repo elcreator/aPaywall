@@ -11,12 +11,14 @@ use Symfony\Component\HttpFoundation\Response;
 
 /**
  * `POST paywall/credit` ("Get with credit"): spends one credit on `sku` for the signed-in user and
- * returns to the site path in `return` with `paywall_credit=<result>`. CSRF is checked by the
- * site's `web` middleware, as for sCommerce's own forms.
+ * returns to the site path in `return` with `paywall_credit=<result>`. The form's `_token` must
+ * match the session's FormToken: the core verifies CSRF tokens for manager sessions only.
  */
 final class CreditController
 {
     public const RESULT_PARAM = 'paywall_credit';
+    public const EXPIRED = 'expired';
+    public const UNAVAILABLE = 'unavailable';
 
     public function __construct(
         private readonly Credits $credits,
@@ -28,12 +30,20 @@ final class CreditController
     /** @param array<string, mixed> $input the request body */
     public function __invoke(array $input): Response
     {
-        if (isset($_SESSION) && is_array($_SESSION)) {
-            $this->refresher->refresh($_SESSION);
-        }
+        $session = isset($_SESSION) && is_array($_SESSION) ? $_SESSION : [];
 
-        $sku = is_string($input['sku'] ?? null) ? $input['sku'] : '';
-        $result = $this->credits->spend($this->site->userId(), $sku);
+        if (!FormToken::valid($session, $input['_token'] ?? null)) {
+            $result = self::EXPIRED;
+        } else {
+            try {
+                $this->refresher->refresh($_SESSION);
+                $sku = is_string($input['sku'] ?? null) ? $input['sku'] : '';
+                $result = $this->credits->spend($this->site->userId(), $sku);
+            } catch (\Throwable $e) {
+                $this->site->logWarning('aPaywall: a credit could not be spent: ' . $e->getMessage());
+                $result = self::UNAVAILABLE;
+            }
+        }
 
         return new RedirectResponse(self::back((string) ($input['return'] ?? ''), $result), 303, [
             'Cache-Control' => 'private, no-store, max-age=0',

@@ -19,6 +19,9 @@ use Illuminate\Database\Eloquent\Model;
  *   answers with the message;
  * - `sCommerce.OrderCreated`: copies the consent with the order id into its own table, because later
  *   edits of the order may overwrite `meta`.
+ *
+ * A configuration that cannot be read never reaches the shopper: the field stays optional, and the
+ * order is refused with a generic message (it might hold digital content nobody could deliver).
  */
 final class CheckoutGuard
 {
@@ -43,7 +46,14 @@ final class CheckoutGuard
         }
 
         $data = is_array($payload['data'] ?? null) ? $payload['data'] : [];
-        $digital = $this->digitalSkus(is_array($data['products'] ?? null) ? $data['products'] : []) !== [];
+
+        try {
+            $digital = $this->digitalSkus(is_array($data['products'] ?? null) ? $data['products'] : []) !== [];
+        } catch (\Throwable $e) {
+            $this->site->logWarning('aPaywall: checkout rules without the waiver check: ' . $e->getMessage());
+            $digital = false;
+        }
+
         $payload['rules'][$this->settings->field] = $digital ? ['required', 'accepted'] : ['nullable', 'accepted'];
     }
 
@@ -56,7 +66,13 @@ final class CheckoutGuard
             return;
         }
 
-        $skus = $this->digitalSkus(self::lines($order->getAttribute('products')));
+        try {
+            $skus = $this->digitalSkus(self::lines($order->getAttribute('products')));
+        } catch (\Throwable $e) {
+            $this->site->logWarning('aPaywall: an order was refused because the products configuration cannot be read: ' . $e->getMessage());
+
+            throw new \InvalidArgumentException(Text::get('withdrawal_unavailable'));
+        }
 
         if ($skus === []) {
             return;

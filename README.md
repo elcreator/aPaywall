@@ -64,7 +64,7 @@ Always call them uncached, so a cached page never carries one reader's variant t
 | `[!aPaywallLock? &id=`[+id+]`!]` | a lock mark for a listing row the reader cannot open |
 | `[!aPaywallLevel!]` | the reader's level code (`&field=`label`` for its label) |
 | `[!aPaywallDownloads!]` | the reader's downloads with fresh links. `&order=`<id>`` (thank-you page): only what that order granted; `&credit=`1``: the credit balance and a "Get with credit" button per product |
-| `[!aPaywallWithdrawal!]` | the right of withdrawal waiver checkbox for the checkout form (the same for everyone) |
+| `[!aPaywallWithdrawal!]` | the right of withdrawal waiver checkbox for the checkout form, only when the cart holds a product |
 
 In Blade and Latte (aLatteX), `paywall()` returns the service. Examples: `{paywall()->level()}`,
 `{paywall()->allows('plus')}`, `{paywall()->locked($id)}`, and `{paywall()->listing($rows)}`, which adds
@@ -106,8 +106,8 @@ List the products by SKU (the shop line's SKU or product SKU, any case) under `p
 ```
 
 - `files` maps a file key to a path in the download store: `core/storage/app/paywall` by default, `downloads.root`
-  for another directory, `downloads.disk` for a Laravel filesystem disk (an aMount mount, S3). You can also bind your
-  own `Elcreator\aPaywall\Downloads\FileStore`.
+  for another directory, `downloads.disk` for a Laravel filesystem disk (e.g. S3). For any other store, such as an
+  aMount mount, bind your own `Elcreator\aPaywall\Downloads\FileStore`.
 - `group` is the EVO user group a buyer joins, e.g. the group that reads one course's lessons. It must not be a level
   group: a refund removes the membership (only one the package added, and only when no other right still needs it).
 - `credit` lets a download credit buy the product. `level` lets readers at that level or above download it without
@@ -121,25 +121,28 @@ again from the shop and its rights follow its state. Paid in full (`orders.paid_
 returned or refunded (`orders.revoke_statuses`, `orders.revoke_payment_statuses`) revokes. A `PaymentRefunded` revokes
 even before the shop records the refund. A revoked order never grants again, so a late "paid" event cannot bring its
 rights back. A guest order grants nothing, so the checkout asks guests to sign in before they buy digital content.
-Duplicate events change nothing. The consumer installs its own minimisation policy unless you configured one for its
+Duplicate events change nothing. `sCommerce.OrderCancelled` and `sCommerce.OrderDeleted` revoke at once, also without
+aFina and for an order deleted for good. The consumer installs its own minimisation policy unless you configured one for its
 id.
 
 **Downloads.** `GET paywall/download/{token}` serves a file. The token names the user, the SKU and a file key (never a
 path), and is valid for `downloads.link_minutes`. The route refreshes the session's groups, needs the same signed-in
 user, and checks the right in the database on every request. Responses are `private, no-store`. The signing key is
 `downloads.key` (`APAYWALL_DOWNLOAD_KEY`, 32 bytes as base64 or hex), or a key generated once and kept in the
-database.
+database. Any failure, e.g. before `artisan migrate`, is refused with the same 403.
 
 **Credits.** A consumer of `AllowanceGranted` (`apaywall/<env>/credits.v1`) adds credits of the `credits.allowance`
 kind once per `allowance_id`. Contract v1 (`Elcreator\aPaywall\Credits\AllowanceContract`): the aFina envelope with
 event type `AllowanceGranted`, schema 1 and entity `subscription`. The payload holds `allowance_id`, `environment`,
 `local_user_id` (digits), `allowance`, `quantity` (1-1000), `period_start` and `period_end` (RFC 3339), plus the
-optional `subscription_id` and `plan_ref`. `POST paywall/credit` (`sku`, `return`, CSRF via the `web` middleware)
-spends the credit that lapses first. A product the reader can already have costs nothing. A refund of an order never
+optional `subscription_id` and `plan_ref`. `POST paywall/credit` (`sku`, `return`, `_token`) spends the credit that
+lapses first. The core checks CSRF tokens only for manager sessions, so the form carries the package's own session
+token (`Http\FormToken`). A product the reader can already have costs nothing. A refund of an order never
 touches a product got with a credit and gives no credit back. `Credits::grant()` is the same entry point for code
 without aFina.
 
-**Right of withdrawal.** Put `[!aPaywallWithdrawal!]` in the sCommerce checkout form. When the order holds a product,
+**Right of withdrawal.** Put `[!aPaywallWithdrawal!]` (uncached) in the sCommerce checkout form. It shows the checkbox,
+required, only when the visitor's cart holds a product. When the order holds a product,
 sCommerce requires the box (`sCommerce.CheckoutValidationRules`), and `sCommerce.BeforeOrderCreate` checks it again
 for every checkout path. The consent is stored in `meta.apaywall.withdrawal` and, once the order exists, in
 `paywall_withdrawal_consents`: time, `withdrawal.text_version`, `withdrawal.period_days` (default 14) and the SKUs.

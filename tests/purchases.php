@@ -51,6 +51,11 @@ function pwShop(array $levels, array $settings = []): string
         }
 
         foreach ((array) ($product['files'] ?? []) as $path) {
+            // Deliberately unsafe paths of broken-catalog tests are never written.
+            if (!is_string($path) || str_contains($path, '..')) {
+                continue;
+            }
+
             is_dir(dirname($root . '/' . $path)) || mkdir(dirname($root . '/' . $path), 0777, true);
             file_put_contents($root . '/' . $path, 'FILE:' . $path);
         }

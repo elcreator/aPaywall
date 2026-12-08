@@ -108,9 +108,80 @@ it('copies the consent into its own table once the order exists, once', function
         ->and(PwState::$site->warnings[0])->toContain('could not be copied');
 });
 
-it('renders the waiver checkbox with the configured period and field', function () {
-    pwShop(pwLevelSets()['two levels'][0], ['withdrawal' => ['period_days' => 21, 'field' => 'digital_waiver']]);
+final class PwFakeCart
+{
+    /** @param list<array<string, mixed>> $items */
+    public function __construct(public array $items)
+    {
+    }
 
-    expect(PwState::$app->make(WaiverField::class)->render())
-        ->toBe('<label class="paywall-withdrawal"><input type="checkbox" name="digital_waiver" value="1" required> I want access to the digital content right away and acknowledge that I thereby lose my 21-day right of withdrawal.</label>');
+    public function getMiniCart(): array
+    {
+        return ['items' => $this->items];
+    }
+}
+
+it('shows the waiver checkbox, required, only for a cart with digital content', function () {
+    pwShop(pwLevelSets()['two levels'][0], ['withdrawal' => ['period_days' => 21, 'field' => 'digital_waiver']]);
+    $field = PwState::$app->make(WaiverField::class);
+    $label = 'I want access to the digital content right away and acknowledge that I thereby lose my 21-day right of withdrawal.';
+
+    // No cart to look at: shown, not required; the order check decides.
+    expect($field->render())->toBe('<label class="paywall-withdrawal"><input type="checkbox" name="digital_waiver" value="1"> ' . $label . '</label>');
+
+    PwState::$app->instance('sCart', new PwFakeCart([['sku' => 'SHIRT'], ['sku' => 'GIFT-25']]));
+    expect($field->render())->toBe('');
+
+    PwState::$app->instance('sCart', new PwFakeCart([['sku' => 'SHIRT'], ['product_sku' => 'pack-beta']]));
+    expect($field->render())->toBe('<label class="paywall-withdrawal"><input type="checkbox" name="digital_waiver" value="1" required> ' . $label . '</label>')
+        ->and(PwState::$headers)->toContain('Vary: Cookie');
+
+    PwState::$site->buildingPageCache = true;
+    expect($field->render())->toBe('')
+        ->and(PwState::$site->warnings[0])->toContain('[[aPaywallWithdrawal]] was called cached');
+});
+
+it('keeps a broken products configuration away from shoppers', function () {
+    pwShop(pwLevelSets()['two levels'][0], ['products' => ['PACK-A' => ['files' => ['zip' => '../x.zip']]]]);
+    $events = pwShopEvents();
+    $rules = [];
+
+    // Carts keep working through the rules; the order cannot be told apart, so it is refused without details.
+    $events->dispatch('sCommerce.CheckoutValidationRules', [['data' => ['products' => [['sku' => 'SHIRT']]], 'rules' => &$rules]]);
+    expect($rules)->toBe(['paywall_withdrawal_waiver' => ['nullable', 'accepted']]);
+
+    try {
+        $events->dispatch('sCommerce.BeforeOrderCreate', [['order' => pwShopOrder(['SHIRT']), 'data' => []]]);
+        $this->fail('No refusal.');
+    } catch (InvalidArgumentException $e) {
+        expect($e->getMessage())->toBe('This order cannot be placed right now. Please try again later.');
+    }
+
+    expect(PwState::$site->warnings)->toHaveCount(2)
+        ->and(PwState::$site->warnings[1])->toContain('must be relative');
+});
+
+it('revokes the rights of an order sCommerce reports cancelled or deleted', function () {
+    pwShop(pwLevelSets()['two levels'][0]);
+    $events = pwShopEvents();
+    $buyer = pwUser();
+    $reconciler = PwState::$app->make(Elcreator\aPaywall\Purchases\PurchaseReconciler::class);
+    $entitlements = PwState::$app->make(Elcreator\aPaywall\Purchases\Entitlements::class);
+    $reconciler->apply(pwOrder($buyer, ['PACK-ALPHA'], id: '801'));
+    $reconciler->apply(pwOrder($buyer, ['PACK-BETA'], id: '802'));
+
+    $events->dispatch('sCommerce.OrderCancelled', [['orderId' => 801, 'environment' => 'live']]);
+    $events->dispatch('sCommerce.OrderDeleted', [['orderId' => 802]]);
+    $events->dispatch('sCommerce.OrderDeleted', [['orderId' => 0]]);
+
+    expect($entitlements->has($buyer, 'PACK-ALPHA'))->toBeFalse()
+        ->and($entitlements->has($buyer, 'PACK-BETA'))->toBeFalse()
+        ->and(DB::table('paywall_orders')->where('order_id', '801')->value('reason'))->toBe('cancelled')
+        ->and(DB::table('paywall_orders')->where('order_id', '802')->value('reason'))->toBe('deleted')
+        ->and($reconciler->apply(pwOrder($buyer, ['PACK-ALPHA'], id: '801'))->receipt())->toBe(['skipped' => 'revoked_earlier']);
+
+    // A failure is logged, never thrown into the shop's committed change.
+    Illuminate\Support\Facades\Schema::drop('paywall_orders');
+    $events->dispatch('sCommerce.OrderCancelled', [['orderId' => 803]]);
+    expect(PwState::$site->warnings[0])->toContain('rights of order 803 could not be revoked');
 });

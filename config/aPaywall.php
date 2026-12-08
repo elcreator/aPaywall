@@ -95,7 +95,8 @@ return [
     'downloads' => [
         // Directory outside the web root; null = core/storage/app/paywall.
         'root' => null,
-        // A Laravel filesystem disk instead of the directory (e.g. one an aMount mount provides); null = the directory.
+        // A Laravel filesystem disk (config/filesystems.php) instead of the directory, e.g. S3; null = the directory.
+        // For any other store, e.g. an aMount mount, bind your own Elcreator\aPaywall\Downloads\FileStore.
         'disk' => null,
         // How long a download link is valid.
         'link_minutes' => 30,
