@@ -49,34 +49,55 @@ it('reads the request from the core', function () {
     expect($site->userId())->toBe(0);
 });
 
-it('knows when the page is being built for the page cache', function () {
+it('treats every call on a cacheable page as cached unless it runs inside outputContent()', function () {
     pwBoot(pwLevelSets()['two levels'][0]);
     $site = new EvoSite();
     $core = evo();
 
-    // First parse of a cacheable page with the cache on: what a cached snippet call would store.
-    PaywallTestCore::$config = ['enable_cache' => 1];
-    $core->documentGenerated = 1;
+    PaywallTestCore::$config = ['enable_cache' => 1, 'cache_type' => 1];
     $core->documentObject = ['cacheable' => 1];
-    $core->documentOutput = null;
+    // Called from here, not from outputContent(): may be cached, whatever documentOutput holds.
+    $core->documentOutput = '<html>first pass</html>';
     expect($site->buildingPageCache())->toBeTrue();
 
-    // The uncached pass runs in outputContent(), which sets documentOutput first.
-    $core->documentOutput = '<html>…';
-    expect($site->buildingPageCache())->toBeFalse();
-
-    $core->documentOutput = null;
     $core->documentObject = ['cacheable' => 0];
     expect($site->buildingPageCache())->toBeFalse();
 
     $core->documentObject = ['cacheable' => 1];
-    $core->documentGenerated = 0;
-    expect($site->buildingPageCache())->toBeFalse();
-
-    $core->documentGenerated = 1;
     PaywallTestCore::$config = ['enable_cache' => 0];
     expect($site->buildingPageCache())->toBeFalse();
+
+    expect(EvoSite::inUncachedPass([['function' => 'outputContent', 'class' => 'EvolutionCMS\Core']]))->toBeTrue()
+        ->and(EvoSite::inUncachedPass([['function' => 'evalSnippets', 'class' => 'EvolutionCMS\Core'], ['function' => 'outputContent', 'class' => PaywallTestCore::class]]))->toBeTrue()
+        ->and(EvoSite::inUncachedPass([['function' => 'outputContent', 'class' => 'Some\Other\Renderer']]))->toBeFalse()
+        ->and(EvoSite::inUncachedPass([['function' => 'outputContent']]))->toBeFalse()
+        ->and(EvoSite::inUncachedPass([['function' => 'prepareResponse', 'class' => 'EvolutionCMS\Core']]))->toBeFalse();
 });
+
+it('never writes the full text into the page cache, from a cached call by an entitled reader', function (int $cacheType) {
+    $config = pwLevelSets()['five levels'][0];
+    pwBoot($config);
+    PwState::$app->instance(Site::class, new EvoSite());
+    PaywallTestCore::$snippets = aPaywallServiceProvider::snippets(PwState::$app);
+    PaywallTestCore::$config = ['enable_cache' => 1, 'cache_type' => $cacheType];
+    PaywallTestCore::$webUser = pwUserAt($config, 'enterprise');
+    $core = evo();
+    $core->documentObject = pwDocumentObject(pwDocument('Long read', pwArticle(), 'pro')) + ['cacheable' => 1];
+    $core->documentObject['cacheable'] = 1;
+
+    // Cached call: the first parse runs it, and its result is the page cache.
+    $core->prepareResponse('<main>[[aPaywallContent]]</main>');
+    $core->outputContent();
+    expect($core->documentContent)->not->toContain('SECRET-BODY-MARKER')->toContain('First paragraph')
+        ->and($core->documentOutput)->not->toContain('SECRET-BODY-MARKER')
+        ->and(PaywallTestCore::$events[0][2])->toContain('must be called uncached');
+
+    // Uncached call: the cache keeps the tag, the response gets the text.
+    $core->prepareResponse('<main>[!aPaywallContent!]</main>');
+    $core->outputContent();
+    expect($core->documentContent)->toBe('<main>[!aPaywallContent!]</main>')
+        ->and($core->documentOutput)->toBe('<main>' . pwArticle() . '</main>');
+})->with(['cache_type 1' => [1], 'cache_type 2' => [2]]);
 
 it('finds only published documents', function () {
     pwBoot(pwLevelSets()['two levels'][0]);

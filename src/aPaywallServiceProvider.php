@@ -102,7 +102,6 @@ class aPaywallServiceProvider extends ServiceProvider
             $app->make(Upsell::class),
             $app->make(Site::class),
             $settings(),
-            (bool) ($settings()['cache']['page_key'] ?? true) && (int) $app->make(Site::class)->config('cache_type', 1) === 2,
         ));
         $app->singleton(RefusedPage::class, static fn ($app) => new RefusedPage(
             $app->make(Paywall::class),

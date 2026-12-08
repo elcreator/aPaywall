@@ -42,3 +42,20 @@ it('reads the session groups that the refresh writes', function () {
     expect(pwCoreMethod('getUserDocGroups'))->toContain("\$_SESSION[\$context . 'Docgroups']")
         ->toContain("\$_SESSION['webDocgroups']");
 });
+
+it('parses [!...!] only in outputContent(), and caches the first parse, not its output', function () {
+    $source = (string) file_get_contents(APAYWALL_EVO_CORE . '/src/Core.php');
+    $output = pwCoreMethod('outputContent');
+    $prepare = pwCoreMethod('prepareResponse');
+
+    // The uncached pass: outputContent() turns [! into [[ and parses documentOutput.
+    expect(substr_count($source, "str_replace('[!', '[['"))->toBe(1)
+        ->and($output)->toContain("str_replace('[!', '[[', \$this->documentOutput)")
+        ->and(strpos($output, '$this->parseDocumentSource($this->documentOutput)'))->toBeGreaterThan(strpos($output, "str_replace('[!'"))
+        ->and(preg_match('/\$this->documentContent\s*=(?!=)/', (string) preg_replace('~^\s*//.*$~m', '', $output)))->toBe(0);
+
+    // The first parse writes documentContent before outputContent() runs, and the page cache keeps documentContent.
+    expect(strpos($prepare, '$this->documentContent = $this->parseDocumentSource($this->documentContent)'))->toBeLessThan(strpos($prepare, '$this->outputContent('))
+        ->and(pwCoreMethod('postProcess'))->toContain('"<!--__MODxCacheSpliter__-->" . $this->documentContent')
+        ->and(pwCoreMethod('postProcess'))->toContain("\$this->documentObject['cacheable']");
+});

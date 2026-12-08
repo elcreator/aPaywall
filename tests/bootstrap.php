@@ -64,6 +64,33 @@ final class PaywallTestCore
 
     public bool $useConditional = true;
 
+    public string $documentContent = '';
+
+    /** Like Core::prepareResponse(): the first parse; its result is what the page cache keeps. */
+    public function prepareResponse(string $template): void
+    {
+        $this->documentContent = $this->parseDocumentSource($template);
+    }
+
+    /** Like Core::outputContent(): `[!...!]` become tags and are parsed, for the response only. */
+    public function outputContent(): void
+    {
+        $this->documentOutput = str_replace(['[!', '!]'], ['[[', ']]'], $this->documentContent);
+        $this->documentOutput = $this->parseDocumentSource($this->documentOutput);
+    }
+
+    public function parseDocumentSource(string $source): string
+    {
+        // As the core does each pass, for OnParseDocument: documentOutput is set in the first parse too.
+        $this->documentOutput = $source;
+
+        return (string) preg_replace_callback('/\[\[(\w+)\]\]/', static function (array $m): string {
+            $snippet = self::$snippets[$m[1]] ?? null;
+
+            return $snippet === null ? '' : (string) $snippet([]);
+        }, $source);
+    }
+
     public static function reset(): void
     {
         // evo() keeps the first instance in a global, so the instance stays and its state is reset.
@@ -72,6 +99,7 @@ final class PaywallTestCore
         $core->documentGenerated = null;
         $core->documentOutput = null;
         $core->useConditional = true;
+        $core->documentContent = '';
         self::$config = [];
         self::$webUser = 0;
         self::$chunks = [];

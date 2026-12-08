@@ -30,7 +30,7 @@ interface Site
     /** @return array{id: int, title: string, url: string}|null a published, not deleted document */
     public function publishedDocument(int $id): ?array;
 
-    /** True while the page is built for the page cache, i.e. a cached snippet call on a cacheable page. */
+    /** True on a cacheable page unless the call is provably the uncached ([!...!]) pass, whose output is never cached. */
     public function buildingPageCache(): bool;
 
     /** Stops the core from answering 304 from its Last-Modified/ETag for this response. */

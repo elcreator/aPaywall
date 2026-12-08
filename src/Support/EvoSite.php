@@ -67,12 +67,35 @@ final class EvoSite implements Site
     {
         $evo = evo();
 
-        // The page cache is written from the first parse; the uncached ([!...!]) pass runs in outputContent(),
-        // which sets documentOutput first.
-        return (int) ($evo->documentGenerated ?? 0) === 1
-            && (int) ($evo->documentObject['cacheable'] ?? 0) === 1
-            && (int) $evo->getConfig('enable_cache', 0) !== 0
-            && (string) ($evo->documentOutput ?? '') === '';
+        if ((int) $evo->getConfig('enable_cache', 0) === 0 || (int) ($evo->documentObject['cacheable'] ?? 0) !== 1) {
+            return false;
+        }
+
+        return !self::inUncachedPass(debug_backtrace(DEBUG_BACKTRACE_IGNORE_ARGS));
+    }
+
+    /**
+     * Whether the call stack runs through Core::outputContent(). That is the only place the core
+     * turns `[!...!]` into tags and parses them, and what it parses goes to the response only: the
+     * page cache gets `documentContent`, the result of the first parse in prepareResponse().
+     * Anything else (the first parse, a cached call inside another snippet) may be cached.
+     *
+     * @param list<array<string, mixed>> $trace
+     */
+    public static function inUncachedPass(array $trace): bool
+    {
+        $core = defined('EVO_CLASS') ? ltrim((string) EVO_CLASS, '\\') : '';
+
+        foreach ($trace as $frame) {
+            $class = (string) ($frame['class'] ?? '');
+
+            if (($frame['function'] ?? '') === 'outputContent' && $class !== ''
+                && (is_a($class, 'EvolutionCMS\\Core', true) || ($core !== '' && is_a($class, $core, true)))) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     public function disableConditional(): void

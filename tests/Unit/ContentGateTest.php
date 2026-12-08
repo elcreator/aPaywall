@@ -121,15 +121,16 @@ it('never stores a reader\'s full text in the page cache from a cached call', fu
         ->and(PwState::$site->warnings[0])->toContain('[!aPaywallContent!]');
 })->with(pwLevelSets());
 
-it('allows a cached call when the page cache is kept per level', function () {
+it('refuses a cached call even when the page cache is kept per level', function () {
     $config = pwLevelSets()['two levels'][0];
-    pwBoot($config);
+    pwBoot($config, ['pages' => ['login' => '/sign-in/']]);
     PwState::$site->config['cache_type'] = 2;
     PwState::$site->document = pwDocumentObject(pwDocument('Long read', pwArticle(), 'member'));
     PwState::$site->userId = pwUserAt($config, 'member');
     PwState::$site->buildingPageCache = true;
 
-    expect(pwGate()->render())->toBe(pwArticle());
+    // Teaser for everyone, and the same upgrade block whoever builds the cache (sign-in link included).
+    expect(pwGate()->render())->not->toContain('SECRET-BODY-MARKER')->toContain('paywall-upsell__signin');
 });
 
 it('cuts teasers at paragraphs and never past the limit', function () {

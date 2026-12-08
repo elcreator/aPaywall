@@ -22,7 +22,6 @@ final class ContentGate
         private readonly Upsell $upsell,
         private readonly Site $site,
         private readonly array $config,
-        private readonly bool $pageKeyByLevel,
     ) {
     }
 
@@ -35,11 +34,14 @@ final class ContentGate
         $need = $level !== '' ? $levels->resolve($level) : $this->required->forDocumentObject($document);
 
         $reader = $this->paywall->levelOf();
+        $guest = null;
 
-        // A cached call ([[...]]) on a cacheable page would store this reader's variant for everyone.
-        if ($this->site->buildingPageCache() && !$this->pageKeyByLevel) {
+        // Whatever runs outside the uncached pass on a cacheable page may be stored for every reader,
+        // also with the level in the page cache key (another listener may replace the key): fail closed.
+        if ($this->site->buildingPageCache()) {
             $this->site->logWarning('aPaywallContent must be called uncached: [!aPaywallContent!]. Showing the teaser to everyone.');
             $reader = $levels->lowest();
+            $guest = true;
         }
 
         if ($levels->allows($reader->code, $need->code)) {
@@ -54,6 +56,6 @@ final class ContentGate
         $id = (int) ($document['id'] ?? 0);
 
         return ($teaser === '' ? '' : '<div class="paywall-teaser">' . $teaser . '</div>')
-            . $this->upsell->render($need, $this->paywall->isGuest(), $id > 0 ? $this->site->url($id) : '');
+            . $this->upsell->render($need, $guest ?? $this->paywall->isGuest(), $id > 0 ? $this->site->url($id) : '');
     }
 }

@@ -42,7 +42,7 @@ Requirements: PHP 8.3+ and Evolution CMS 3.5.9+.
 
 ## Snippets
 
-Always call them uncached, so a cached page never carries one reader's variant to another.
+Always call them uncached, so a cached page never carries one reader's variant to another. A cached `[[aPaywallContent]]` on a cacheable page gives every reader the teaser, also with `cache_type = 2`: only a call from the core's uncached pass (`outputContent()`) may show the full text.
 
 | Snippet | Output |
 |---|---|

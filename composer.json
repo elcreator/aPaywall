@@ -16,7 +16,7 @@
   },
   "autoload": {
     "psr-4": {
-      "Elcreator\aPaywall\\": "src/"
+      "Elcreator\\aPaywall\\": "src/"
     },
     "files": [
       "src/helpers.php"
@@ -28,7 +28,7 @@
   "extra": {
     "laravel": {
       "providers": [
-        "Elcreator\aPaywall\aPaywallServiceProvider"
+        "Elcreator\\aPaywall\\aPaywallServiceProvider"
       ]
     }
   },
