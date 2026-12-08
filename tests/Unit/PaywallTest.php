@@ -247,3 +247,55 @@ it('lists Eloquent models as models, with the paywall fields and without locked 
     expect($paywall->listing([['id' => $closed, 'paywall_locked' => false, 'content' => 'SECRET-BODY-MARKER']])[0])
         ->toMatchArray(['paywall_locked' => true])->not->toHaveKey('content');
 })->with(pwLevelSets());
+
+it('opens a private document only to readers whose groups the core lets in, not to everyone at its level', function () {
+    $config = pwLevelSets()['five levels'][0];
+    pwBoot($config);
+    $paywall = app(Paywall::class);
+    // "Team readers" and "Team admins" both grant team; only "Team readers" has the document group.
+    $doc = pwDocument('Team handbook', 'SECRET-BODY-MARKER', null, true, [pwDocGroupOf('Team readers')]);
+    $readers = pwUser('Team readers');
+    $admins = pwUser('Team admins');
+    $enterprise = pwUser('Enterprise readers');
+
+    expect($paywall->requiredLevel($doc))->toBe('team')
+        ->and($paywall->level($admins))->toBe('team')
+        ->and($paywall->canRead($doc, $readers))->toBeTrue()
+        ->and($paywall->canRead($doc, $admins))->toBeFalse()
+        ->and($paywall->canRead($doc, $enterprise))->toBeFalse()
+        ->and($paywall->canRead($doc, 0))->toBeFalse();
+
+    PwState::$site->userId = $readers;
+    expect($paywall->listing([['id' => $doc, 'content' => 'SECRET-BODY-MARKER']])[0])
+        ->toMatchArray(['paywall_locked' => false, 'paywall_level' => 'team', 'content' => 'SECRET-BODY-MARKER'])
+        ->and($paywall->lockIcon($doc))->toBe('');
+
+    // Has the level, lacks the group: no upgrade opens it, so it is "Restricted".
+    PwState::$site->userId = $admins;
+    $row = $paywall->listing([['id' => $doc, 'content' => 'SECRET-BODY-MARKER']])[0];
+    expect($row)->toMatchArray(['paywall_locked' => true, 'paywall_level' => null, 'paywall_label' => 'Restricted'])
+        ->not->toHaveKey('content')
+        ->and($paywall->locked($doc))->toBeTrue()
+        ->and($paywall->lockIcon($doc))->toContain('Restricted')->not->toContain('data-paywall-level');
+
+    // Below the level: the level is named, as an upgrade is what is missing first.
+    PwState::$site->userId = pwUser('Plus readers');
+    expect($paywall->listing([['id' => $doc, 'content' => 'SECRET-BODY-MARKER']])[0])
+        ->toMatchArray(['paywall_locked' => true, 'paywall_level' => 'team', 'paywall_label' => 'Team'])
+        ->not->toHaveKey('content');
+});
+
+it('reads the reader\'s document groups from the database, not from the session', function () {
+    $config = pwLevelSets()['five levels'][0];
+    pwBoot($config);
+    $paywall = app(Paywall::class);
+    $doc = pwDocument('Team handbook', 'x', null, true, [pwDocGroupOf('Team readers')]);
+    $user = pwUser('Team admins');
+    $_SESSION = ['webValidated' => 1, 'webInternalKey' => $user, 'webDocgroups' => [pwDocGroupOf('Team readers')]];
+
+    expect($paywall->canRead($doc, $user))->toBeFalse();
+
+    DB::table('member_groups')->insert(['user_group' => pwGroup('Team readers'), 'member' => $user]);
+    expect($paywall->canRead($doc, $user))->toBeTrue();
+    unset($_SESSION);
+});

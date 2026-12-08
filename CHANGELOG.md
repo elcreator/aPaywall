@@ -19,6 +19,8 @@ All notable changes to this package are recorded here. The format follows
   user saves, by `AccessRevision::bump()` and by `apaywall:bump`; a moved revision also reloads the group names.
 - A private document that no level opens, a missing document and a listing row without an id stay locked for every
   level in `canRead()`, `listing()` and `lockIcon()`. `listing()` keeps arrays and Eloquent models as they are.
+- A private document is readable only when the reader has its level and one of its document groups (from the
+  database), as the core checks; a reader with the level through another user group is locked as "Restricted".
 - Snippets `aPaywallContent` (server-side teaser and upgrade block), `aPaywallUpsell` (unauthorized page),
   `aPaywallAds` (local house ads below `hide_from`, no markup from it on), `aPaywallLock` and `aPaywallLevel`.
 - Cache safety: `Cache-Control: private, no-cache, must-revalidate, max-age=0` (keeping `no-store`, dropping any

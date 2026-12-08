@@ -24,6 +24,9 @@ final class RequiredLevels
     /** @var array<int, true> private documents that no level's group may read */
     private array $unopened = [];
 
+    /** @var array<int, list<int>> document groups of the private documents loaded so far */
+    private array $documentGroups = [];
+
     public function __construct(
         private readonly ConnectionInterface $db,
         private readonly Levels $levels,
@@ -67,6 +70,19 @@ final class RequiredLevels
         $this->forDocuments([$id]);
 
         return !isset($this->unopened[$id]);
+    }
+
+    /**
+     * The document groups of a private document, which the core checks a reader's groups against;
+     * null for a public document (and one that does not exist).
+     *
+     * @return list<int>|null
+     */
+    public function documentGroups(int $id): ?array
+    {
+        $this->forDocuments([$id]);
+
+        return $this->documentGroups[$id] ?? null;
     }
 
     /**
@@ -124,6 +140,14 @@ final class RequiredLevels
         }
 
         if ($private !== []) {
+            foreach ($private as $id) {
+                $this->documentGroups[$id] = [];
+            }
+            $this->db->table('document_groups')->whereIn('document', $private)->get(['document', 'document_group'])
+                ->each(function ($row) {
+                    $this->documentGroups[(int) $row->document][] = (int) $row->document_group;
+                });
+
             $groups = [];
             $this->db->table('document_groups as dg')
                 ->join('membergroup_access as mga', 'mga.documentgroup', '=', 'dg.document_group')
