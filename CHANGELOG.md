@@ -17,7 +17,8 @@ All notable changes to this package are recorded here. The format follows
   bulk delete or raw SQL. `SessionRefresher` is callable from routes outside the document parser.
 - Access revision per user and site-wide (`paywall_access_revisions`), bumped by group changes through EVO models and
   user saves, by `AccessRevision::bump()` and by `apaywall:bump`; a moved revision also reloads the group names.
-- A private document that no level opens stays locked for every level in `canRead()`, `listing()` and `lockIcon()`.
+- A private document that no level opens, a missing document and a listing row without an id stay locked for every
+  level in `canRead()`, `listing()` and `lockIcon()`. `listing()` keeps arrays and Eloquent models as they are.
 - Snippets `aPaywallContent` (server-side teaser and upgrade block), `aPaywallUpsell` (unauthorized page),
   `aPaywallAds` (local house ads below `hide_from`, no markup from it on), `aPaywallLock` and `aPaywallLevel`.
 - Cache safety: `Cache-Control: private, no-cache, must-revalidate, max-age=0` (keeping `no-store`, dropping any

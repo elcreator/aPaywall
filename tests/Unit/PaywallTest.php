@@ -78,7 +78,7 @@ it('works out what a document needs from its TV and its private groups', functio
         ->and($paywall->requiredLevel($typo))->toBe(end($codes))
         ->and($paywall->requiredLevel($private))->toBe($codes[1])
         ->and($paywall->requiredLevel($orphan))->toBeNull()
-        ->and($paywall->requiredLevel(999))->toBe($codes[0]);
+        ->and($paywall->requiredLevel(999))->toBeNull();
 
     $reader = pwUserAt($config, $codes[1]);
     expect($paywall->canRead($private, $reader))->toBeTrue()
@@ -173,4 +173,77 @@ it('ignores a TV value left behind by a former template, in the listing and in t
     PwState::$site->document = pwDocumentObject($doc);
     expect(PwState::$site->document)->not->toHaveKey('access_level')
         ->and(app(Elcreator\aPaywall\Content\ContentGate::class)->render())->toBe(pwArticle());
+})->with(pwLevelSets());
+
+it('locks rows and documents it cannot match to a document', function (array $config) {
+    pwBoot($config);
+    $paywall = app(Paywall::class);
+    $top = pwUserAt($config, pwCodes($config)[count($config) - 1]);
+    PwState::$site->userId = $top;
+    $deleted = pwDocument('Gone', 'SECRET-BODY-MARKER');
+    DB::table('site_content')->where('id', $deleted)->delete();
+
+    $rows = $paywall->listing([
+        ['pagetitle' => 'No id', 'content' => 'SECRET-BODY-MARKER'],
+        ['id' => $deleted, 'content' => 'SECRET-BODY-MARKER'],
+        (object) ['id' => 0, 'content' => 'SECRET-BODY-MARKER'],
+    ]);
+
+    foreach ($rows as $row) {
+        expect($row)->toMatchArray(['paywall_level' => null, 'paywall_label' => 'Restricted', 'paywall_locked' => true])
+            ->not->toHaveKey('content');
+    }
+
+    expect($paywall->canRead($deleted, $top))->toBeFalse()
+        ->and($paywall->canRead($deleted))->toBeFalse()
+        ->and($paywall->locked(0))->toBeTrue()
+        ->and($paywall->lockIcon($deleted))->toContain('Restricted')->not->toContain('data-paywall-level');
+})->with(pwLevelSets());
+
+it('lists Eloquent models as models, with the paywall fields and without locked content', function (array $config) {
+    pwBoot($config);
+    $paywall = app(Paywall::class);
+    $codes = pwCodes($config);
+    $open = pwDocument('Open', 'open text');
+    $closed = pwDocument('Closed', 'SECRET-BODY-MARKER', end($codes));
+    $models = EvolutionCMS\Models\SiteContent::query()->whereIn('id', [$open, $closed])->orderBy('id')->get();
+
+    $rows = $paywall->listing($models);
+
+    expect($rows)->toHaveCount(2)
+        ->and($rows[0])->toBeInstanceOf(EvolutionCMS\Models\SiteContent::class)
+        ->and((int) $rows[0]->id)->toBe($open)
+        ->and($rows[0]->paywall_locked)->toBeFalse()
+        ->and($rows[0]->paywall_level)->toBe($codes[0])
+        ->and($rows[0]->content)->toBe('open text')
+        ->and((int) $rows[1]->id)->toBe($closed)
+        ->and($rows[1]->paywall_locked)->toBeTrue()
+        ->and($rows[1]->paywall_level)->toBe(end($codes))
+        ->and($rows[1]->getAttributes())->not->toHaveKey('content')
+        ->and($rows[1]->pagetitle)->toBe('Closed');
+
+    // The given models are not changed.
+    expect($models[1]->content)->toBe('SECRET-BODY-MARKER')
+        ->and($models[1]->getAttributes())->not->toHaveKey('paywall_locked');
+
+    // Arrayable and JsonSerializable rows come back as arrays.
+    $arrayable = new Illuminate\Support\Fluent(['id' => $closed, 'content' => 'SECRET-BODY-MARKER']);
+    $json = new class ($closed) implements JsonSerializable {
+        public function __construct(private int $id)
+        {
+        }
+
+        public function jsonSerialize(): array
+        {
+            return ['id' => $this->id, 'content' => 'SECRET-BODY-MARKER'];
+        }
+    };
+
+    foreach ($paywall->listing([$arrayable, $json]) as $row) {
+        expect($row)->toBeArray()->toMatchArray(['id' => $closed, 'paywall_locked' => true])->not->toHaveKey('content');
+    }
+
+    // A row cannot unlock itself with its own paywall fields.
+    expect($paywall->listing([['id' => $closed, 'paywall_locked' => false, 'content' => 'SECRET-BODY-MARKER']])[0])
+        ->toMatchArray(['paywall_locked' => true])->not->toHaveKey('content');
 })->with(pwLevelSets());

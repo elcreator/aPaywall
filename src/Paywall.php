@@ -9,6 +9,8 @@ use Elcreator\aPaywall\Levels\Level;
 use Elcreator\aPaywall\Levels\Levels;
 use Elcreator\aPaywall\Support\Site;
 use Elcreator\aPaywall\Support\Text;
+use Illuminate\Contracts\Support\Arrayable;
+use Illuminate\Database\Eloquent\Model;
 
 /**
  * Levels of readers and documents. `paywall()` returns this service in templates.
@@ -83,12 +85,15 @@ final class Paywall
     }
 
     /**
-     * The code of the level a document needs; null for a private document that no level opens
-     * (its document groups are open to no level's user group), which stays locked for every level.
+     * The code of the level a document needs. Null, and locked for every level, for a document that
+     * does not exist and for a private document that no level opens (its document groups are open to
+     * no level's user group).
      */
     public function requiredLevel(int $documentId): ?string
     {
-        return $this->required->openedByLevel($documentId) ? $this->required->forDocument($documentId)->code : null;
+        $need = $this->required->forDocuments([$documentId])[$documentId] ?? null;
+
+        return $need !== null && $this->required->openedByLevel($documentId) ? $need : null;
     }
 
     public function canRead(int $documentId, ?int $userId = null): bool
@@ -104,43 +109,77 @@ final class Paywall
     }
 
     /**
-     * Adds `paywall_level`, `paywall_label` and `paywall_locked` to listing rows (arrays or objects
-     * with an id), and drops `content` from the locked ones, so a listing never carries their text.
+     * Adds `paywall_level`, `paywall_label` and `paywall_locked` to listing rows, and drops `content`
+     * from the locked ones, so a listing never carries their text.
      *
-     * A private document that no level opens stays in the list, locked for every level, with
-     * `paywall_level` null: whether a row is listed at all is the listing query's decision (the
-     * core's `withoutProtected()` scope already leaves out what the reader's groups cannot open).
+     * Rows keep their type when it can carry the fields: an array stays an array, an Eloquent model
+     * comes back as a copy with the fields set as attributes (the given model is not changed). Any
+     * other object (Arrayable, JsonSerializable, a plain object) comes back as an array.
+     *
+     * A row that matches no document (no id, or a document that no longer exists) and a private
+     * document that no level opens are locked for every level, with `paywall_level` null. Whether a
+     * row is listed at all is the listing query's decision (the core's `withoutProtected()` scope
+     * already leaves out what the reader's groups cannot open).
      *
      * @param iterable<array<string, mixed>|object> $rows
-     * @return list<array<string, mixed>>
+     * @return list<array<string, mixed>|Model>
      */
     public function listing(iterable $rows, string $idKey = 'id'): array
     {
-        $rows = array_map(static fn ($row): array => is_object($row) ? get_object_vars($row) : (array) $row, is_array($rows) ? $rows : iterator_to_array($rows, false));
-        $needs = $this->required->forDocuments(array_map(static fn (array $row): int => (int) ($row[$idKey] ?? 0), $rows));
+        $rows = is_array($rows) ? array_values($rows) : iterator_to_array($rows, false);
+        $ids = array_map(static fn ($row): int => (int) (self::fields($row)[$idKey] ?? 0), $rows);
+        $needs = $this->required->forDocuments($ids);
         $reader = $this->level();
         $out = [];
 
-        foreach ($rows as $row) {
-            $id = (int) ($row[$idKey] ?? 0);
+        foreach ($rows as $i => $row) {
+            $id = $ids[$i];
 
-            if (isset($needs[$id]) && !$this->required->openedByLevel($id)) {
-                unset($row['content']);
-                $out[] = $row + ['paywall_level' => null, 'paywall_label' => Text::get('lock_restricted'), 'paywall_locked' => true];
+            if (!isset($needs[$id]) || !$this->required->openedByLevel($id)) {
+                $out[] = self::annotate($row, null, Text::get('lock_restricted'), true);
                 continue;
             }
 
-            $need = $this->levels->resolve($needs[$id] ?? null);
-            $locked = !$this->levels->allows($reader, $need->code);
-
-            if ($locked) {
-                unset($row['content']);
-            }
-
-            $out[] = $row + ['paywall_level' => $need->code, 'paywall_label' => $need->label, 'paywall_locked' => $locked];
+            $need = $this->levels->resolve($needs[$id]);
+            $out[] = self::annotate($row, $need->code, $need->label, !$this->levels->allows($reader, $need->code));
         }
 
         return $out;
+    }
+
+    /** @return array<string, mixed> */
+    private static function fields(mixed $row): array
+    {
+        return match (true) {
+            is_array($row) => $row,
+            $row instanceof Model => $row->getAttributes(),
+            $row instanceof Arrayable => (array) $row->toArray(),
+            $row instanceof \JsonSerializable => (array) $row->jsonSerialize(),
+            is_object($row) => get_object_vars($row),
+            default => [],
+        };
+    }
+
+    /** @return array<string, mixed>|Model */
+    private static function annotate(mixed $row, ?string $level, string $label, bool $locked): array|Model
+    {
+        $values = ['paywall_level' => $level, 'paywall_label' => $label, 'paywall_locked' => $locked];
+
+        if ($row instanceof Model) {
+            $copy = clone $row;
+            if ($locked) {
+                $copy->offsetUnset('content');
+            }
+
+            return $copy->forceFill($values);
+        }
+
+        $fields = self::fields($row);
+        if ($locked) {
+            unset($fields['content']);
+        }
+
+        return array_merge($fields, $values);
     }
 
     /** A lock mark with the level's label for a document the reader cannot read; '' otherwise. */

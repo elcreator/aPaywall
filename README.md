@@ -56,7 +56,8 @@ Always call them uncached, so a cached page never carries one reader's variant t
 
 In Blade and Latte (aLatteX), `paywall()` returns the service. Examples: `{paywall()->level()}`,
 `{paywall()->allows('plus')}`, `{paywall()->locked($id)}`, and `{paywall()->listing($rows)}`, which adds
-`paywall_level` and `paywall_locked` to listing rows and drops `content` from the locked ones. In Latte, use it only on
+`paywall_level` and `paywall_locked` to listing rows and drops `content` from the locked ones. Arrays stay arrays and
+Eloquent models come back as copies with these attributes; other objects come back as arrays. In Latte, use it only on
 uncached pages, or with `cache_type = 2`. Latte output is part of the page cache.
 
 Templates must not print `[*content*]` for levelled documents. Listings should show the introtext, not a summary cut
@@ -69,7 +70,8 @@ document parser calls `app(\Elcreator\aPaywall\Access\SessionRefresher::class)->
 `app(\Elcreator\aPaywall\Access\AccessRevision::class)->bump($userId)` (or `php artisan apaywall:bump <id>`) also
 reloads the group names kept in the session.
 
-A private document whose document groups no level's user group may read is locked for every level: `canRead()` is
+A document that does not exist (or a listing row without an id), and a private document whose document groups no
+level's user group may read, are locked for every level: `canRead()` is
 false, `requiredLevel()` is null, and `listing()` keeps the row with `paywall_locked` true, `paywall_level` null and no
 `content`. Whether such a row is listed at all is up to the listing query.
 
