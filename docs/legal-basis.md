@@ -26,12 +26,13 @@ and acknowledgement below; no provision prescribes those fields.
   the supply of [...] digital content which is not supplied on a tangible medium, the day of the conclusion of the
   contract". Article 9(1a) lets Member States extend it to 30 days only for unsolicited visits to the consumer's home
   and excursions, which an online checkout is not.
-- **Version relied on:** consolidated text 02011L0083 of 27.09.2026 (003.001); Article 9 is worded as amended by
-  Directive (EU) 2019/2161, applicable from 28.05.2022, and is the same in the consolidated text of 28.05.2022.
+- **Version relied on:** consolidated text 02011L0083 of 27.09.2026 (003.001), the latest; Article 9 is worded as
+  amended by Directive (EU) 2019/2161 (marker M2) and reads the same in the consolidated text of 28.05.2022.
 - **Checked:** 2026-12-08.
 - **Sources:** https://eur-lex.europa.eu/eli/dir/2011/83/2026-09-27
-- **Used in:** `withdrawal.period_days` (config `aPaywall.php`, default 14), `Withdrawal\WithdrawalSettings::DEFAULT_PERIOD_DAYS`,
-  the `withdrawal_label` and `withdrawal_required` texts (`lang/en/global.php`, `:days`).
+- **Used in:** `withdrawal.period_days` (config `aPaywall.php`, default 14),
+  `Withdrawal\WithdrawalSettings::DEFAULT_PERIOD_DAYS`, the `withdrawal_label` and `withdrawal_required` texts
+  (`lang/en/global.php`, `:days`).
 
 ## LB-SK-WITHDRAWAL-14: 14-day withdrawal period for digital content (Slovakia)
 
@@ -43,9 +44,11 @@ and acknowledgement below; no provision prescribes those fields.
   priestorov obchodníka do a) 14 dní odo dňa [...] 4. uzavretia zmluvy o dodaní digitálneho obsahu, ktorý obchodník
   dodáva inak ako na hmotnom nosiči". Písmeno b) (30 days) applies only to unsolicited visits and sales events.
 - **Version relied on:** time version effective from 27.09.2026 (last amended by zákon č. 310/2025 Z. z.); the act is
-  effective from 01.07.2024 and the quoted wording is the same in its first time version.
+  effective from 01.07.2024. Písmeno a) reads the same in the first time version (01.07.2024); písmeno b) has been
+  reworded since.
 - **Checked:** 2026-12-08, on the informative HTML of Slov-Lex.
-- **Sources:** https://www.slov-lex.sk/ezbierky/pravne-predpisy/SK/ZZ/2024/108/
+- **Sources:** https://www.slov-lex.sk/ezbierky/pravne-predpisy/SK/ZZ/2024/108/ (the time version read:
+  https://static.slov-lex.sk/static/SK/ZZ/2024/108/20260927.html)
 - **Used in:** as LB-EU-WITHDRAWAL-14.
 
 ## LB-EU-DIGITAL-WAIVER: no withdrawal once digital content is supplied with consent and acknowledgement
@@ -60,7 +63,7 @@ and acknowledgement below; no provision prescribes those fields.
   (iii) the trader has provided confirmation in accordance with Article 7(2) or Article 8(7)." Art. 14(4)(b): if any
   of the three is missing, the consumer who withdraws bears no cost for digital content supplied in full or in part.
 - **Version relied on:** as LB-EU-WITHDRAWAL-14 (point (m) and Art. 14(4)(b)(i) as amended by Directive (EU)
-  2019/2161).
+  2019/2161, marker M2); both read the same in the consolidated text of 28.05.2022.
 - **Checked:** 2026-12-08.
 - **Sources:** https://eur-lex.europa.eu/eli/dir/2011/83/2026-09-27
 - **Used in:** the `withdrawal` config block; `Withdrawal\CheckoutGuard` (the checkbox is required and checked again
@@ -84,7 +87,8 @@ and acknowledgement below; no provision prescribes those fields.
   confirmation the trader cannot charge for digital content supplied.
 - **Version relied on:** as LB-SK-WITHDRAWAL-14.
 - **Checked:** 2026-12-08, on the informative HTML of Slov-Lex.
-- **Sources:** https://www.slov-lex.sk/ezbierky/pravne-predpisy/SK/ZZ/2024/108/
+- **Sources:** https://www.slov-lex.sk/ezbierky/pravne-predpisy/SK/ZZ/2024/108/ (the time version read:
+  https://static.slov-lex.sk/static/SK/ZZ/2024/108/20260927.html)
 - **Used in:** as LB-EU-DIGITAL-WAIVER. Whether one checkbox meets the separate instruction and declaration of § 17
   ods. 10 is owner question 2.
 
@@ -95,7 +99,7 @@ and acknowledgement below; no provision prescribes those fields.
 - **Provision:** Article 8(7)(b).
 - **Quote:** the confirmation of a distance contract, on a durable medium, shall include "where applicable, the
   confirmation of the consumer's prior express consent and acknowledgment in accordance with point (m) of Article 16."
-- **Version relied on:** as LB-EU-WITHDRAWAL-14 (Art. 8(7) unchanged since the original text).
+- **Version relied on:** as LB-EU-WITHDRAWAL-14 (Art. 8(7) carries the marker B, the original text).
 - **Checked:** 2026-12-08.
 - **Sources:** https://eur-lex.europa.eu/eli/dir/2011/83/2026-09-27
 - **Used in:** `withdrawal.text_version` (config `aPaywall.php`); `Withdrawal\CheckoutGuard` (`meta.apaywall.withdrawal`
@@ -113,7 +117,8 @@ and acknowledgement below; no provision prescribes those fields.
   odseku 10 písm. c) [...], ak ich spotrebiteľ poskytol."
 - **Version relied on:** as LB-SK-WITHDRAWAL-14.
 - **Checked:** 2026-12-08, on the informative HTML of Slov-Lex.
-- **Sources:** https://www.slov-lex.sk/ezbierky/pravne-predpisy/SK/ZZ/2024/108/
+- **Sources:** https://www.slov-lex.sk/ezbierky/pravne-predpisy/SK/ZZ/2024/108/ (the time version read:
+  https://static.slov-lex.sk/static/SK/ZZ/2024/108/20260927.html)
 - **Used in:** as LB-EU-WAIVER-CONFIRMATION.
 
 ## LB-EU-GDPR-MINIMISATION: data minimisation
@@ -143,9 +148,10 @@ and acknowledgement below; no provision prescribes those fields.
    the consumer was instructed, and to obtain express consent. The checkout shows one checkbox whose sentence holds
    both the consent and the acknowledgement. Is one checkbox enough, or should the instruction and the declaration be
    separate (which would change the text and need a `text_version` bump)?
-3. Article 11a of the directive (as inserted by Directive (EU) 2023/2673) and § 20a of zákon č. 108/2024 Z. z. require
-   a withdrawal function ("withdraw from contract here") for distance contracts concluded through an online interface,
-   applicable from 19.06.2026. It concerns the shop (sCommerce), not aPaywall, and is not implemented here; does the
+3. Article 11a of the directive (inserted by Directive (EU) 2023/2673, marker M3) and § 20a of zákon č. 108/2024 Z. z.
+   require a withdrawal function ("withdraw from contract here") for distance contracts concluded through an online
+   interface. Slov-Lex dates the Slovak time version with it from 19.06.2026; the directive's own application date
+   was not read. It concerns the shop (sCommerce), not aPaywall, and is not implemented here; does the
    owner want it tracked in another card?
 4. No retention period is set for the rows of `paywall_withdrawal_consents` (they hold the user id). GDPR Art. 5(1)(e)
    limits storage to what is necessary; how long must a waiver be kept as evidence (for example the limitation period
