@@ -18,6 +18,9 @@ use Illuminate\Database\Eloquent\Model;
  * A level is read from the user's EVO groups in the database, never from the session, so a change
  * made elsewhere (a webhook in a worker) counts on the next call. Anything asked about the current
  * reader marks the response as level-dependent (CachePolicy).
+ *
+ * With `cache_type = 2` the page cache key covers sign-in state, level and document groups, which is
+ * all the answers below depend on, except userId(): output that names the user is uncached-only.
  */
 final class Paywall
 {

@@ -70,11 +70,11 @@ it('adds the reader level to the page cache key when cache_type is 2', function 
     expect(pwMakePageCacheKey('12'))->toBe('12');
 
     PwState::$site->config['cache_type'] = 2;
-    expect(pwMakePageCacheKey('12_abc'))->toBe('12_abc_paywall-guest-' . $codes[0]);
+    expect(pwMakePageCacheKey('12_abc'))->toBe('12_abc_paywall-guest-' . $codes[0] . '-0');
 
     PwState::$site->userId = pwUserAt($config, end($codes));
     app(Elcreator\aPaywall\Paywall::class)->forget();
-    expect(pwMakePageCacheKey('12_abc'))->toBe('12_abc_paywall-user-' . end($codes))
+    expect(pwMakePageCacheKey('12_abc'))->toStartWith('12_abc_paywall-user-' . end($codes) . '-')
         ->and(PwState::$headers)->toContain('Vary: Cookie');
 })->with(pwLevelSets());
 
@@ -114,14 +114,38 @@ it('keeps visitors and signed-in readers of the lowest level apart in the page c
 
     $guestKey = pwMakePageCacheKey('12');
     $paywall->forget();
-    expect(pwMakePageCacheKey('12'))->toBe($guestKey)->toBe('12_paywall-guest-' . $lowest);
+    expect(pwMakePageCacheKey('12'))->toBe($guestKey)->toBe('12_paywall-guest-' . $lowest . '-0');
 
     PwState::$site->userId = pwUserAt($config, $lowest);
     $paywall->forget();
     $userKey = pwMakePageCacheKey('12');
-    expect($userKey)->toBe('12_paywall-user-' . $lowest)->not->toBe($guestKey);
+    expect($userKey)->toStartWith('12_paywall-user-' . $lowest . '-')->not->toBe($guestKey);
 
     PwState::$site->userId = 0;
     $paywall->forget();
     expect(pwMakePageCacheKey('12'))->toBe($guestKey);
 })->with(pwLevelSets());
+
+it('keeps readers of one level with different document groups apart in the page cache key', function () {
+    $config = pwLevelSets()['five levels'][0];
+    pwBoot($config);
+    Listeners::register(PwState::$app['events'], PwState::$app);
+    PwState::$site->config['cache_type'] = 2;
+    $paywall = PwState::$app->make(Elcreator\aPaywall\Paywall::class);
+    $keyOf = static function (int $user) use ($paywall): string {
+        PwState::$site->userId = $user;
+        $paywall->forget();
+
+        return pwMakePageCacheKey('12');
+    };
+
+    // Both grant team; only the two readers of "Team readers" share document groups.
+    $readerA = $keyOf(pwUser('Team readers'));
+    $readerB = $keyOf(pwUser('Team readers'));
+    $admin = $keyOf(pwUser('Team admins'));
+
+    expect($readerA)->toBe($readerB)->toMatch('/^12_paywall-user-team-[0-9a-f]{12}$/')
+        ->and($admin)->toMatch('/^12_paywall-user-team-[0-9a-f]{12}$/')->not->toBe($readerA)
+        ->and(CachePolicy::pageCacheKey('12', 'team', true, [3, 1, 3]))->toBe(CachePolicy::pageCacheKey('12', 'team', true, [1, 3]))
+        ->and(CachePolicy::pageCacheKey('12', 'basic', false, [5]))->toBe('12_paywall-guest-basic-0');
+});

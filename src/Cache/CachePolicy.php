@@ -97,12 +97,19 @@ final class CachePolicy
     }
 
     /**
-     * The core's page cache key with the reader's level and whether they are signed in (a visitor and
-     * a signed-in reader at the lowest level see different upgrade blocks), for sites that cache
-     * whole pages per level.
+     * The core's page cache key with everything a page variant of aPaywall depends on: whether the
+     * reader is signed in (a visitor and a signed-in reader at the lowest level see different upgrade
+     * blocks), their level, and a short hash of their document groups (two readers at one level may
+     * open different private documents). Visitors share one constant group part.
+     *
+     * @param list<int> $documentGroups the reader's document groups, from the database
      */
-    public static function pageCacheKey(string $hash, string $levelCode, bool $signedIn): string
+    public static function pageCacheKey(string $hash, string $levelCode, bool $signedIn, array $documentGroups): string
     {
-        return $hash . '_paywall-' . ($signedIn ? 'user' : 'guest') . '-' . $levelCode;
+        $groups = array_values(array_unique(array_map('intval', $documentGroups)));
+        sort($groups);
+        $groupsPart = !$signedIn ? '0' : substr(hash('sha256', implode(',', $groups)), 0, 12);
+
+        return $hash . '_paywall-' . ($signedIn ? 'user' : 'guest') . '-' . $levelCode . '-' . $groupsPart;
     }
 }

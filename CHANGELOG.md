@@ -24,8 +24,8 @@ All notable changes to this package are recorded here. The format follows
 - Snippets `aPaywallContent` (server-side teaser and upgrade block), `aPaywallUpsell` (unauthorized page),
   `aPaywallAds` (local house ads below `hide_from`, no markup from it on), `aPaywallLock` and `aPaywallLevel`.
 - Cache safety: `Cache-Control: private, no-cache, must-revalidate, max-age=0` (keeping `no-store`, dropping any
-  freshness lifetime) and `Vary: Cookie` on level-dependent responses, no 304 for them, the reader's level and
-  sign-in state in the page cache key with `cache_type = 2`, and no full text from any call on a cacheable page outside the core's uncached pass.
+  freshness lifetime) and `Vary: Cookie` on level-dependent responses, no 304 for them, the reader's sign-in state,
+  level and a hash of their document groups in the page cache key with `cache_type = 2`, and no full text from any call on a cacheable page outside the core's uncached pass.
 - `apaywall:tv` creates or updates the access level TV from the configured levels.
 - Tests with a five-level and a two-level configuration, a guard that the source names no level, and a check of the
   core's event order.

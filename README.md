@@ -17,8 +17,8 @@ ads for the lowest level and output that is safe to cache.
   that level on. No external scripts, trackers or requests are involved.
 - **Cache safety.** Level-dependent responses get `Cache-Control: private, no-cache, must-revalidate, max-age=0`
   (`no-store` kept when set; any `max-age`, `s-maxage`, `immutable` dropped) and `Vary: Cookie`, and the core does not
-  answer them with 304. With `cache_type = 2`, the reader's level and whether they are signed in become part of the page
-  cache key.
+  answer them with 304. With `cache_type = 2`, whether the reader is signed in, their level and a hash of their document
+  groups become part of the page cache key.
 
 Requirements: PHP 8.3+ and Evolution CMS 3.5.9+.
 
@@ -58,7 +58,9 @@ In Blade and Latte (aLatteX), `paywall()` returns the service. Examples: `{paywa
 `{paywall()->allows('plus')}`, `{paywall()->locked($id)}`, and `{paywall()->listing($rows)}`, which adds
 `paywall_level` and `paywall_locked` to listing rows and drops `content` from the locked ones. Arrays stay arrays and
 Eloquent models come back as copies with these attributes; other objects come back as arrays. In Latte, use it only on
-uncached pages, or with `cache_type = 2`. Latte output is part of the page cache.
+uncached pages, or with `cache_type = 2`. Latte output is part of the page cache. The `cache_type = 2` key covers
+everything these helpers answer except `paywall()->userId()`: output naming the user, and `[!aPaywallUpsell!]` (it
+reads `refurl` from the request), stay uncached-only.
 
 Templates must not print `[*content*]` for levelled documents. Listings should show the introtext, not a summary cut
 from `content`.

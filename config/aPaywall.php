@@ -60,7 +60,7 @@ return [
     'cache' => [
         // Cache-Control: private, no-cache, must-revalidate, max-age=0 and Vary: Cookie on every level-dependent response.
         'headers' => true,
-        // With cache_type = 2, add the reader's level and sign-in state to the page cache key.
+        // With cache_type = 2, add the reader's sign-in state, level and document groups (hashed) to the page cache key.
         'page_key' => true,
     ],
 ];
