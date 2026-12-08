@@ -35,6 +35,17 @@ All notable changes to this package are recorded here. The format follows
   routes and checkout hooks fail closed and quietly (empty output, 403, generic refusal) before the migration or with
   a broken configuration.
 
+### Changed
+
+- `aPaywallServiceProvider::version()` reads the installed version from composer (`dev` outside composer) and
+  replaces the `VERSION` constant, which no release kept up to date.
+
+### Fixed
+
+- The sCommerce checkout of an order without catalog products no longer fails validation: the waiver field is
+  `sometimes|accepted` there (it was `nullable|accepted`, and `accepted` fails an absent field). An order with a
+  catalog product still requires it.
+
 ## [0.1.0] - 2026-12-08
 
 ### Added

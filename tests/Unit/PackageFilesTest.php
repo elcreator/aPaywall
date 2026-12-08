@@ -1,6 +1,6 @@
 <?php
 
-/** Every JSON file of the package parses, and composer accepts composer.json (offline). */
+/** Every JSON file of the package parses, composer accepts composer.json (offline) and reports the version. */
 
 function pwJsonFiles(): array
 {
@@ -50,4 +50,32 @@ it('passes composer validate when composer is installed', function () {
     putenv($previous === false ? 'COMPOSER_DISABLE_NETWORK' : 'COMPOSER_DISABLE_NETWORK=' . $previous);
 
     expect($code)->toBe(0, implode("\n", $output));
+});
+
+it('reports the version composer installed, dev outside composer', function () {
+    $package = Elcreator\aPaywall\aPaywallServiceProvider::PACKAGE;
+
+    // CI installs the package into the core the suite borrows; a local checkout has it from source only.
+    if (Composer\InstalledVersions::isInstalled($package)) {
+        expect(Elcreator\aPaywall\aPaywallServiceProvider::version())->toBe(Composer\InstalledVersions::getPrettyVersion($package));
+
+        return;
+    }
+
+    expect(Elcreator\aPaywall\aPaywallServiceProvider::version())->toBe('dev');
+
+    $installed = APAYWALL_EVO_CORE . '/vendor/composer/installed.php';
+    if (!is_file($installed)) {
+        return;
+    }
+
+    $data = require $installed;
+    $data['versions'][$package] = ['pretty_version' => '0.1.5', 'version' => '0.1.5.0', 'reference' => null, 'type' => 'library', 'install_path' => pwPath(), 'aliases' => [], 'dev_requirement' => false];
+
+    try {
+        Composer\InstalledVersions::reload($data);
+        expect(Elcreator\aPaywall\aPaywallServiceProvider::version())->toBe('0.1.5');
+    } finally {
+        Composer\InstalledVersions::reload(require $installed);
+    }
 });
