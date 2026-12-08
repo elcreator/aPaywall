@@ -27,23 +27,25 @@ it('leaves a visitor session alone', function (array $config) {
         ->and($session)->toBe(['foo' => 'bar']);
 })->with(pwLevelSets());
 
-it('rebuilds the groups once after sign-in, then only when the revision moves', function (array $config) {
+it('rewrites the session only when the groups or the revision changed', function (array $config) {
     pwBoot($config);
     $codes = pwCodes($config);
     $user = pwUserAt($config, $codes[0]);
     $session = pwSignedIn($user);
     $refresher = app(SessionRefresher::class);
 
-    expect($refresher->refresh($session))->toBeTrue()
+    // Right after sign-in the groups are current: only the marker is added.
+    expect($refresher->refresh($session))->toBeFalse()
         ->and($session['webDocgroups'])->toBe([])
-        ->and($session[SessionRefresher::SESSION_KEY])->toBe(['user' => $user, 'revision' => '0:0'])
-        ->and($refresher->refresh($session))->toBeFalse();
+        ->and($session)->not->toHaveKey('webUserGroupNames')
+        ->and($session[SessionRefresher::SESSION_KEY])->toBe(['user' => $user, 'revision' => '0:0']);
 
-    // A webhook in a worker raises the level: groups change, the revision is bumped.
+    $before = $session;
+    expect($refresher->refresh($session))->toBeFalse()
+        ->and($session)->toBe($before);
+
+    // A webhook in a worker raises the level; no bump is needed.
     DB::table('member_groups')->insert(['user_group' => pwGroup(pwGroupOf($config, end($codes))), 'member' => $user]);
-    expect($refresher->refresh($session))->toBeFalse();
-
-    app(AccessRevision::class)->bump($user);
     $session['webDocgrpNames'] = ['stale'];
 
     expect($refresher->refresh($session))->toBeTrue()
@@ -51,9 +53,47 @@ it('rebuilds the groups once after sign-in, then only when the revision moves', 
         ->and($session['webDocgroups'])->toContain(pwDocGroupOf(pwGroupOf($config, end($codes))))
         ->and($session['webUserGroupNames'])->toBe([pwGroupOf($config, end($codes))])
         ->and($session)->not->toHaveKey('webDocgrpNames')
+        ->and($refresher->refresh($session))->toBeFalse();
+
+    // A group without document access changes no document group; the bumped revision reloads the names.
+    DB::table('member_groups')->insert(['user_group' => pwGroup('Newsletter readers'), 'member' => $user]);
+    DB::table('membergroup_access')->where('membergroup', pwGroup('Newsletter readers'))->delete();
+    expect($refresher->refresh($session))->toBeFalse();
+
+    app(AccessRevision::class)->bump($user);
+    expect($refresher->refresh($session))->toBeTrue()
+        ->and($session['webUserGroupNames'])->toContain('Newsletter readers')
         ->and($session[SessionRefresher::SESSION_KEY]['revision'])->toBe('0:1')
         ->and($refresher->refresh($session))->toBeFalse();
 })->with(pwLevelSets());
+
+it('revokes access on the next request after a bulk delete that fires no event', function (array $config, Closure $revoke) {
+    pwBoot($config);
+    Listeners::register(PwState::$app['events'], PwState::$app);
+    $codes = pwCodes($config);
+    $user = pwUserAt($config, end($codes));
+    $docGroup = pwDocGroupOf(pwGroupOf($config, end($codes)));
+    $_SESSION = pwSignedIn($user);
+    PwState::$app['events']->dispatch('evolution.OnWebPageInit', [[]]);
+    expect($_SESSION['webDocgroups'])->toContain($docGroup);
+
+    $revoke($user, pwGroup(pwGroupOf($config, end($codes))));
+    expect(app(AccessRevision::class)->token($user))->toBe('0:0');
+
+    PwState::$app['events']->dispatch('evolution.OnWebPageInit', [[]]);
+    expect($_SESSION['webDocgroups'])->not->toContain($docGroup);
+    unset($_SESSION);
+})->with(pwLevelSets())->with([
+    'setGroups([]): relation bulk delete' => [static function (int $user, int $group): void {
+        EvolutionCMS\Models\User::query()->find($user)->memberGroups()->delete();
+    }],
+    'MembergroupAccess::where()->delete()' => [static function (int $user, int $group): void {
+        MembergroupAccess::query()->where('membergroup', $group)->delete();
+    }],
+    'raw DB delete' => [static function (int $user, int $group): void {
+        DB::table('member_groups')->where('member', $user)->delete();
+    }],
+]);
 
 it('rebuilds when another user signs in on the same session', function (array $config) {
     pwBoot($config);

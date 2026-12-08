@@ -12,9 +12,12 @@ All notable changes to this package are recorded here. The format follows
   `apaywall:check` command also checks that the groups exist.
 - `Paywall` service and the `paywall()` helper for Blade and Latte: the reader's level, `allows()`, a document's
   required level (access level TV, or the groups of a private document), `locked()`, `listing()` and `lockIcon()`.
+- Session refresh on `OnWebPageInit`: the session's document groups are recomputed with UserLogin's query and
+  rewritten when they differ, so a level gained or lost needs no new sign-in, even when the groups were removed by a
+  bulk delete or raw SQL. `SessionRefresher` is callable from routes outside the document parser.
 - Access revision per user and site-wide (`paywall_access_revisions`), bumped by group changes through EVO models and
-  user saves, by `AccessRevision::bump()` and by `apaywall:bump`. On `OnWebPageInit` the session's document groups are
-  rebuilt with UserLogin's query when the revision moved, so a level change needs no new sign-in.
+  user saves, by `AccessRevision::bump()` and by `apaywall:bump`; a moved revision also reloads the group names.
+- A private document that no level opens stays locked for every level in `canRead()`, `listing()` and `lockIcon()`.
 - Snippets `aPaywallContent` (server-side teaser and upgrade block), `aPaywallUpsell` (unauthorized page),
   `aPaywallAds` (local house ads below `hide_from`, no markup from it on), `aPaywallLock` and `aPaywallLevel`.
 - Cache safety: `Cache-Control: private` and `Vary: Cookie` on level-dependent responses, no 304 for them, the reader's

@@ -82,15 +82,20 @@ final class Paywall
         return $this->levels->allows($this->level($userId), $need);
     }
 
-    /** The code of the level a document needs. */
-    public function requiredLevel(int $documentId): string
+    /**
+     * The code of the level a document needs; null for a private document that no level opens
+     * (its document groups are open to no level's user group), which stays locked for every level.
+     */
+    public function requiredLevel(int $documentId): ?string
     {
-        return $this->required->forDocument($documentId)->code;
+        return $this->required->openedByLevel($documentId) ? $this->required->forDocument($documentId)->code : null;
     }
 
     public function canRead(int $documentId, ?int $userId = null): bool
     {
-        return $this->allows($this->requiredLevel($documentId), $userId);
+        $need = $this->requiredLevel($documentId);
+
+        return $need !== null && $this->allows($need, $userId);
     }
 
     public function locked(int $documentId, ?int $userId = null): bool
@@ -101,6 +106,10 @@ final class Paywall
     /**
      * Adds `paywall_level`, `paywall_label` and `paywall_locked` to listing rows (arrays or objects
      * with an id), and drops `content` from the locked ones, so a listing never carries their text.
+     *
+     * A private document that no level opens stays in the list, locked for every level, with
+     * `paywall_level` null: whether a row is listed at all is the listing query's decision (the
+     * core's `withoutProtected()` scope already leaves out what the reader's groups cannot open).
      *
      * @param iterable<array<string, mixed>|object> $rows
      * @return list<array<string, mixed>>
@@ -113,7 +122,15 @@ final class Paywall
         $out = [];
 
         foreach ($rows as $row) {
-            $need = $this->levels->resolve($needs[(int) ($row[$idKey] ?? 0)] ?? null);
+            $id = (int) ($row[$idKey] ?? 0);
+
+            if (isset($needs[$id]) && !$this->required->openedByLevel($id)) {
+                unset($row['content']);
+                $out[] = $row + ['paywall_level' => null, 'paywall_label' => Text::get('lock_restricted'), 'paywall_locked' => true];
+                continue;
+            }
+
+            $need = $this->levels->resolve($needs[$id] ?? null);
             $locked = !$this->levels->allows($reader, $need->code);
 
             if ($locked) {
@@ -133,12 +150,13 @@ final class Paywall
             return '';
         }
 
-        $need = $this->required->forDocument($documentId);
+        $need = $this->requiredLevel($documentId);
+        $label = $need === null ? Text::get('lock_restricted') : $this->required->forDocument($documentId)->label;
 
-        return '<span class="paywall-lock" data-paywall-level="' . Text::e($need->code) . '">'
+        return '<span class="paywall-lock"' . ($need === null ? '' : ' data-paywall-level="' . Text::e($need) . '"') . '>'
             . '<svg class="paywall-lock__icon" width="12" height="12" viewBox="0 0 16 16" aria-hidden="true" focusable="false">'
             . '<path fill="currentColor" d="M8 1a4 4 0 0 0-4 4v2H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h10a1 1 0 0 0 1-1V8a1 1 0 0 0-1-1h-1V5a4 4 0 0 0-4-4Zm-2 6V5a2 2 0 1 1 4 0v2H6Z"/>'
-            . '</svg> <span class="paywall-lock__label">' . Text::html('lock_label', ['level' => $need->label]) . '</span></span>';
+            . '</svg> <span class="paywall-lock__label">' . Text::html('lock_label', ['level' => $label]) . '</span></span>';
     }
 
     /** Forgets the current reader's level, e.g. after their groups changed in this request. */

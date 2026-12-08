@@ -10,6 +10,7 @@ return [
     'upsell_upgrade' => 'Upgrade to :level',
     'upsell_signin' => 'Already a member? Sign in',
     'lock_label' => ':level',
+    'lock_restricted' => 'Restricted',
     'ad_label' => 'House ad',
 
     'tv_caption' => 'Access level',

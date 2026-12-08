@@ -9,6 +9,12 @@ namespace Elcreator\aPaywall\Access;
  * private documents against them. Run on every document request (OnWebPageInit, which the core
  * fires before both access checks: the cached page in getDocumentObjectFromCache() and the
  * database load in getDocumentObject()) and from any route that relies on the session groups.
+ *
+ * Correctness rests on recomputing the document groups on every call, with UserLogin's query:
+ * group rows removed in bulk (`setGroups([])`, a query-builder delete, raw SQL) fire no model
+ * event, so no event-driven signal can be trusted to revoke access. The access revision is an
+ * extra signal only: when it moved, the group names are reloaded too, even if the document
+ * groups stayed the same.
  */
 final class SessionRefresher
 {
@@ -23,7 +29,7 @@ final class SessionRefresher
 
     /**
      * @param array<string, mixed> $session usually $_SESSION
-     * @return bool true when the groups were rebuilt
+     * @return bool true when the session's groups were rewritten
      */
     public function refresh(array &$session): bool
     {
@@ -35,19 +41,45 @@ final class SessionRefresher
             return false;
         }
 
-        $token = $this->revisions->token($userId);
+        $groups = $this->members->documentGroupIds($userId);
+        $token = $this->token($userId);
         $stored = $session[self::SESSION_KEY] ?? null;
+        $sameUser = is_array($stored) && ($stored['user'] ?? null) === $userId;
 
-        if (is_array($stored) && ($stored['user'] ?? null) === $userId && ($stored['revision'] ?? null) === $token) {
-            return false;
+        $groupsChanged = self::normalize($groups) !== self::normalize($session['webDocgroups'] ?? []);
+        // A marker of another user, or a revision that moved since the marker was written.
+        $revisionMoved = is_array($stored) && (!$sameUser || ($token !== null && ($stored['revision'] ?? null) !== $token));
+
+        if ($groupsChanged || $revisionMoved) {
+            $session['webDocgroups'] = $groups;
+            $session['webUserGroupNames'] = $this->members->groupNames($userId);
+            // Read by getUserDocGroups(true) when set; would be stale now.
+            unset($session['webDocgrpNames']);
         }
 
-        $session['webDocgroups'] = $this->members->documentGroupIds($userId);
-        $session['webUserGroupNames'] = $this->members->groupNames($userId);
-        // Read by getUserDocGroups(true) when set; would be stale now.
-        unset($session['webDocgrpNames']);
-        $session[self::SESSION_KEY] = ['user' => $userId, 'revision' => $token];
+        if (!$sameUser || ($token !== null && ($stored['revision'] ?? null) !== $token)) {
+            $session[self::SESSION_KEY] = ['user' => $userId, 'revision' => $token];
+        }
 
-        return true;
+        return $groupsChanged || $revisionMoved;
+    }
+
+    /** The revision, or null when it cannot be read (e.g. before `artisan migrate`): the groups check still runs. */
+    private function token(int $userId): ?string
+    {
+        try {
+            return $this->revisions->token($userId);
+        } catch (\Throwable) {
+            return null;
+        }
+    }
+
+    /** @return list<int> */
+    private static function normalize(mixed $groups): array
+    {
+        $ids = array_values(array_unique(array_map('intval', is_array($groups) ? $groups : [])));
+        sort($ids);
+
+        return $ids;
     }
 }

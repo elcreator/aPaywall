@@ -134,14 +134,15 @@ it('keeps pages and user saves working before the migration has run', function (
     Listeners::register(PwState::$app['events'], PwState::$app);
     Schema::drop(AccessRevision::TABLE);
     $user = pwUserAt($config, 'member');
-    $_SESSION = ['webValidated' => 1, 'webInternalKey' => $user, 'webDocgroups' => [1]];
+    $_SESSION = ['webValidated' => 1, 'webInternalKey' => $user, 'webDocgroups' => [999]];
 
+    // The groups check needs no revision table: the stale group is still dropped.
     PwState::$app['events']->dispatch('evolution.OnWebPageInit', [[]]);
     PwState::$app['events']->dispatch('evolution.OnUserFormSave', [['userid' => $user]]);
     MemberGroup::query()->create(['user_group' => pwGroup('Newsletter'), 'member' => $user]);
 
-    expect($_SESSION['webDocgroups'])->toBe([1])
-        ->and(PwState::$site->warnings)->toHaveCount(3)
+    expect($_SESSION['webDocgroups'])->toBe([pwDocGroupOf('Members')])
+        ->and(PwState::$site->warnings)->toHaveCount(2)
         ->and(PwState::$site->warnings[0])->toStartWith('aPaywall: ');
     unset($_SESSION);
 });

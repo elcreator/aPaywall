@@ -5,10 +5,10 @@ ads for the lowest level and output that is safe to cache.
 
 - **Levels.** Any number of levels, with any codes, are ordered by rank in the configuration. Each level above the lowest
   is granted by an EVO user group. The lowest level is everyone's: visitors and readers without a level group.
-- **No sign-in after a level change.** The core reads a reader's document groups only at sign-in. aPaywall keeps an
-  access revision per user in the database and, on `OnWebPageInit`, rebuilds the session groups when the revision has
-  moved. The core fires that event before it checks access to cached and uncached documents. Neither the core nor
-  UserManager is patched.
+- **No sign-in after a level change.** The core reads a reader's document groups only at sign-in. On `OnWebPageInit`,
+  aPaywall recomputes them with the core's sign-in query and rewrites the session when they differ, so a level gained
+  or lost anywhere (a worker, a bulk delete, raw SQL) counts on the next request. The core fires that event before it
+  checks access to cached and uncached documents. Neither the core nor UserManager is patched.
 - **Teaser.** A public document whose `access_level` TV asks for a higher level shows the first paragraphs (or the
   introtext) and an upgrade block. The full text is never in the HTML of a reader without the level.
 - **Upsell page.** `[!aPaywallUpsell!]` on the `unauthorized_page` names the refused private document and the level it
@@ -62,9 +62,14 @@ from `content`.
 
 ## Changing levels from code
 
-Whoever changes a user's groups outside EVO's own saves calls `app(\Elcreator\aPaywall\Access\AccessRevision::class)->bump($userId)`
-(or runs `php artisan apaywall:bump <id>`), and the reader's next request picks up the change. Saves through the manager
-and `\UserManager::setGroups()` are picked up already, when the call writes at least one group row.
+Nothing is needed for access: the session's groups are recomputed on every document request, and a route outside the
+document parser calls `app(\Elcreator\aPaywall\Access\SessionRefresher::class)->refresh($_SESSION)` itself. Calling
+`app(\Elcreator\aPaywall\Access\AccessRevision::class)->bump($userId)` (or `php artisan apaywall:bump <id>`) also
+reloads the group names kept in the session.
+
+A private document whose document groups no level's user group may read is locked for every level: `canRead()` is
+false, `requiredLevel()` is null, and `listing()` keeps the row with `paywall_locked` true, `paywall_level` null and no
+`content`. Whether such a row is listed at all is up to the listing query.
 
 ## Tests
 

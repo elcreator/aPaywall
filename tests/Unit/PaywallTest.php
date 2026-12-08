@@ -77,13 +77,34 @@ it('works out what a document needs from its TV and its private groups', functio
         ->and($paywall->requiredLevel($tv))->toBe(end($codes))
         ->and($paywall->requiredLevel($typo))->toBe(end($codes))
         ->and($paywall->requiredLevel($private))->toBe($codes[1])
-        ->and($paywall->requiredLevel($orphan))->toBe(end($codes))
+        ->and($paywall->requiredLevel($orphan))->toBeNull()
         ->and($paywall->requiredLevel(999))->toBe($codes[0]);
 
     $reader = pwUserAt($config, $codes[1]);
     expect($paywall->canRead($private, $reader))->toBeTrue()
         ->and($paywall->canRead($tv, $reader))->toBe(count($codes) === 2)
         ->and($paywall->locked($private, 0))->toBeTrue();
+})->with(pwLevelSets());
+
+it('keeps a private document that no level opens locked for every level, the highest included', function (array $config) {
+    pwBoot($config);
+    $paywall = app(Paywall::class);
+    $codes = pwCodes($config);
+    $orphan = pwDocument('Staff only', 'SECRET-BODY-MARKER', null, true, [99]);
+    $open = pwDocument('Open', 'open text');
+    $top = pwUserAt($config, end($codes));
+    PwState::$site->userId = $top;
+
+    expect($paywall->canRead($orphan, $top))->toBeFalse()
+        ->and($paywall->canRead($orphan))->toBeFalse()
+        ->and($paywall->locked($orphan))->toBeTrue();
+
+    $rows = $paywall->listing([['id' => $orphan, 'content' => 'SECRET-BODY-MARKER'], ['id' => $open, 'content' => 'open text']]);
+    expect($rows[0])->toBe(['id' => $orphan, 'paywall_level' => null, 'paywall_label' => 'Restricted', 'paywall_locked' => true])
+        ->and($rows[1]['paywall_locked'])->toBeFalse()
+        ->and($rows[1]['content'])->toBe('open text');
+
+    expect($paywall->lockIcon($orphan))->toContain('Restricted')->not->toContain('data-paywall-level');
 })->with(pwLevelSets());
 
 it('uses the TV default for a document whose template has the TV', function () {
