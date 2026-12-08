@@ -244,3 +244,24 @@ it('adds download credits from AllowanceGranted once (scenarios 12 and 19)', fun
         ->and(fn () => pwDeliver(pwAllowanceEvent(pwAllowance($user, ['quantity' => 0])), PW_CREDITS))->toThrow(PermanentIntegrationException::class, '/quantity')
         ->and(fn () => pwDeliver(pwAllowanceEvent(pwAllowance($user), 2), PW_CREDITS))->toThrow(PermanentIntegrationException::class, 'schema version 2');
 });
+
+it('refuses an AllowanceGranted without an environment instead of skipping it', function () {
+    pwAfina();
+    $user = pwUser();
+    $payload = pwAllowance($user);
+    unset($payload['environment']);
+
+    try {
+        pwDeliver(pwAllowanceEvent($payload), PW_CREDITS);
+        $this->fail('No refusal.');
+    } catch (PermanentIntegrationException $e) {
+        expect($e->getMessage())->toContain('/environment must be live or test')
+            ->and($e->getMessage())->toContain('contract v1');
+    }
+
+    // Broken payloads of the other environment or another allowance kind are refused too, never acknowledged.
+    expect(fn () => pwDeliver(pwAllowanceEvent(pwAllowance($user, ['environment' => 'staging'])), PW_CREDITS))->toThrow(PermanentIntegrationException::class, '/environment')
+        ->and(fn () => pwDeliver(pwAllowanceEvent(pwAllowance($user, ['environment' => 'test', 'quantity' => 0])), PW_CREDITS))->toThrow(PermanentIntegrationException::class, '/quantity')
+        ->and(fn () => pwDeliver(pwAllowanceEvent(pwAllowance($user, ['allowance' => 'seats', 'local_user_id' => 'x'])), PW_CREDITS))->toThrow(PermanentIntegrationException::class, '/local_user_id')
+        ->and(PwState::$app->make(Credits::class)->balance($user))->toBe(0);
+});

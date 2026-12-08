@@ -12,7 +12,7 @@ use Illuminate\Database\Eloquent\Model;
  * name only, so sCommerce classes are never loaded:
  *
  * - `sCommerce.CheckoutValidationRules`: the waiver checkbox becomes a known field, required when
- *   the order data lists such a product;
+ *   the order data lists such a product, or a quick order names one (`productId`);
  * - `sCommerce.BeforeOrderCreate`: checks it again (setOrderData() validates only the fields sent,
  *   quick orders have their own form), refuses a guest (a guest order grants nothing) and writes the
  *   consent to `meta.apaywall.withdrawal`. Refusals are InvalidArgumentException, which sCommerce
@@ -35,6 +35,7 @@ final class CheckoutGuard
         private readonly Consents $consents,
         private readonly Site $site,
         private readonly bool $requireSignIn = true,
+        private readonly ?ShopLines $lines = null,
     ) {
     }
 
@@ -48,7 +49,10 @@ final class CheckoutGuard
         $data = is_array($payload['data'] ?? null) ? $payload['data'] : [];
 
         try {
-            $digital = $this->digitalSkus(is_array($data['products'] ?? null) ? $data['products'] : []) !== [];
+            // A quick order of one product carries no lines: they are read as sCommerce will build them.
+            $quick = is_array($data['products'] ?? null) ? null : ShopLines::quickProduct($data);
+            $lines = $quick !== null && $this->lines !== null ? ($this->lines->product(...$quick) ?? []) : (is_array($data['products'] ?? null) ? $data['products'] : []);
+            $digital = $this->digitalSkus($lines) !== [];
         } catch (\Throwable $e) {
             $this->site->logWarning('aPaywall: checkout rules without the waiver check: ' . $e->getMessage());
             $digital = false;

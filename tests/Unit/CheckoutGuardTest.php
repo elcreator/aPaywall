@@ -115,14 +115,22 @@ it('copies the consent into its own table once the order exists, once', function
 
 final class PwFakeCart
 {
-    /** @param list<array<string, mixed>> $items */
-    public function __construct(public array $items)
+    /**
+     * @param list<array<string, mixed>> $items the cart
+     * @param array<int, list<array<string, mixed>>> $products lines of a quick order, by product id
+     */
+    public function __construct(public array $items, public array $products = [])
     {
     }
 
     public function getMiniCart(): array
     {
         return ['items' => $this->items];
+    }
+
+    public function getCartFor(array $cartData): array
+    {
+        return ['items' => $this->products[(int) array_key_first($cartData)] ?? []];
     }
 }
 
@@ -201,3 +209,42 @@ it('revokes the rights of an order sCommerce reports cancelled or deleted', func
     $events->dispatch('sCommerce.OrderCancelled', [['orderId' => 803]]);
     expect(PwState::$site->warnings[0])->toContain('rights of order 803 could not be revoked');
 });
+
+it('asks for the waiver on a quick order of a digital product with an empty cart', function () {
+    pwShop(pwLevelSets()['two levels'][0]);
+    $events = pwShopEvents();
+    $field = PwState::$app->make(WaiverField::class);
+    $snippet = aPaywallServiceProvider::snippets(PwState::$app)['aPaywallWithdrawal'];
+    // Product 7 is the Beta pack, product 8 a shirt; the cart is empty.
+    PwState::$app->instance('sCart', new PwFakeCart([], [7 => [['sku' => 'PACK-BETA', 'product_sku' => 'PACK-BETA']], 8 => [['sku' => 'SHIRT', 'product_sku' => 'SHIRT']]]));
+
+    expect($field->render())->toBe('');
+
+    $_GET = ['productId' => '7'];
+    expect($field->render())->toContain(' required>');
+    $_GET = ['productId' => '8'];
+    expect($field->render())->toBe('');
+    $_GET = [];
+    expect($snippet(['product' => '7']))->toContain(' required>')
+        ->and($snippet(['product' => '8']))->toBe('')
+        ->and($snippet(['product' => '99']))->toBe('');
+
+    // The validation and the order check use the same product.
+    $rules = [];
+    $events->dispatch('sCommerce.CheckoutValidationRules', [['data' => ['productId' => '7', 'email' => 'a@example.test'], 'rules' => &$rules, 'context' => 'quick']]);
+    expect($rules)->toBe(['paywall_withdrawal_waiver' => ['required', 'accepted']]);
+    $rules = [];
+    $events->dispatch('sCommerce.CheckoutValidationRules', [['data' => ['productId' => 8], 'rules' => &$rules, 'context' => 'quick']]);
+    expect($rules)->toBe(['paywall_withdrawal_waiver' => ['nullable', 'accepted']]);
+
+    expect(fn () => $events->dispatch('sCommerce.BeforeOrderCreate', [['order' => pwShopOrder(['PACK-BETA']), 'data' => ['productId' => '7'], 'source' => 'storefront_quick']]))
+        ->toThrow(InvalidArgumentException::class, 'right of withdrawal');
+    $events->dispatch('sCommerce.BeforeOrderCreate', [['order' => pwShopOrder(['SHIRT']), 'data' => ['productId' => '8'], 'source' => 'storefront_quick']]);
+
+    // Without sCommerce's cart service nothing can be told: shown, not required.
+    PwState::$app->offsetUnset('sCart');
+    $_GET = ['productId' => '7'];
+    expect($field->render())->toBe('<label class="paywall-withdrawal"><input type="checkbox" name="paywall_withdrawal_waiver" value="1"> I want access to the digital content right away and acknowledge that I thereby lose my 14-day right of withdrawal.</label>');
+    $_GET = [];
+});
+

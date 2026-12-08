@@ -8,23 +8,28 @@ use Elcreator\aPaywall\Support\Text;
 
 /**
  * `[!aPaywallWithdrawal!]`: the waiver checkbox for the checkout form, named `withdrawal.field`.
- * With the visitor's cart known (sCommerce), it appears, required, only when the cart holds a product
- * of the catalog; without a cart it appears unrequired and the server decides. The order itself is
- * checked by CheckoutGuard either way. Depends on the visitor's cart, so uncached only.
+ *
+ * It looks at the products the order will hold, as CheckoutGuard does: for a quick order the
+ * product in `&product` / `&option` or the request's `productId` / `optionId`, otherwise the
+ * visitor's cart. It appears, required, when they include a product of the catalog, and not at all
+ * when they do not. When sCommerce cannot tell, it appears unrequired and the order check decides.
+ * Depends on the visitor, so uncached only.
  */
 final class WaiverField
 {
-    /** @param \Closure(): ?array $cartLines the cart's lines, null when no cart is available */
+    /** @param \Closure(): array<string, mixed> $request the request input */
     public function __construct(
         private readonly WithdrawalSettings $settings,
         private readonly CheckoutGuard $guard,
         private readonly Site $site,
         private readonly CachePolicy $cache,
-        private readonly \Closure $cartLines,
+        private readonly ShopLines $lines,
+        private readonly \Closure $request,
     ) {
     }
 
-    public function render(): string
+    /** @param array<string, mixed> $params snippet parameters: `product`, `option` */
+    public function render(array $params = []): string
     {
         if ($this->site->buildingPageCache()) {
             $this->site->logWarning('aPaywall: [[aPaywallWithdrawal]] was called cached; call it uncached as [!aPaywallWithdrawal!].');
@@ -33,7 +38,10 @@ final class WaiverField
         }
 
         $this->cache->markLevelDependent();
-        $lines = ($this->cartLines)();
+        $quick = isset($params['product'])
+            ? ShopLines::quickProduct(['productId' => (string) $params['product'], 'optionId' => $params['option'] ?? 0])
+            : ShopLines::quickProduct(($this->request)());
+        $lines = $quick === null ? $this->lines->cart() : $this->lines->product(...$quick);
 
         if ($lines !== null && $this->guard->digitalSkus($lines) === []) {
             return '';

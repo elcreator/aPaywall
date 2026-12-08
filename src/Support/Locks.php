@@ -8,8 +8,8 @@ use Illuminate\Database\ConnectionInterface;
  * Named row locks held until the surrounding transaction ends. The row is created first, so the
  * locking read never meets a missing key (a gap lock would not serialize two first callers).
  *
- * Lock order, everywhere: an order's `paywall_orders` row or a spend lock first, then course
- * group locks sorted by group id.
+ * Lock order, everywhere: an order's `paywall_orders` row (grants and revokes), then spend locks
+ * sorted by SKU (grants and credit spends), then course group locks sorted by group id.
  */
 final class Locks
 {

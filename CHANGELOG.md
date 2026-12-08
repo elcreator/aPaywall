@@ -27,6 +27,8 @@ All notable changes to this package are recorded here. The format follows
 - Course memberships are derived from active rights under a (user, group) row lock (`paywall_locks`), taken after the
   order or spend lock and sorted by group id; the access revision is raised in the same transaction, and any re-run
   repairs a membership that does not match. Credit spends are serialised per user and product across environments.
+- The waiver field and the checkout rules see a quick order's product as sCommerce will build its line; order grants
+  take the spend locks of their products; `AllowanceGranted` is checked against the contract before any skip.
 - The credit form carries the package's own session token: the core checks CSRF only for manager sessions. Snippets,
   routes and checkout hooks fail closed and quietly (empty output, 403, generic refusal) before the migration or with
   a broken configuration.

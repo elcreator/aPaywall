@@ -45,6 +45,7 @@ use Elcreator\aPaywall\Support\Site;
 use Elcreator\aPaywall\Support\TvSync;
 use Elcreator\aPaywall\Withdrawal\CheckoutGuard;
 use Elcreator\aPaywall\Withdrawal\Consents;
+use Elcreator\aPaywall\Withdrawal\ShopLines;
 use Elcreator\aPaywall\Withdrawal\WaiverField;
 use Elcreator\aPaywall\Withdrawal\WithdrawalSettings;
 use EvolutionCMS\ServiceProvider;
@@ -249,6 +250,7 @@ class aPaywallServiceProvider extends ServiceProvider
             $app->make(PurchaseOrders::class),
             $app->make(CourseMembership::class),
             $app->make(AccessRevision::class),
+            $app->make(Locks::class),
         ));
         $app->singleton(Rights::class, static fn ($app) => new Rights(
             $app->make(Entitlements::class),
@@ -316,26 +318,17 @@ class aPaywallServiceProvider extends ServiceProvider
             $app->make(WithdrawalSettings::class),
             $app->make(Consents::class),
             $app->make(Site::class),
+            true,
+            $app->make(ShopLines::class),
         ));
+        $app->singleton(ShopLines::class, static fn ($app) => new ShopLines($app));
         $app->singleton(WaiverField::class, static fn ($app) => new WaiverField(
             $app->make(WithdrawalSettings::class),
             $app->make(CheckoutGuard::class),
             $app->make(Site::class),
             $app->make(CachePolicy::class),
-            static function () use ($app): ?array {
-                // sCommerce binds its cart as `sCart`; no cart, no guess.
-                if (!$app->bound('sCart')) {
-                    return null;
-                }
-
-                try {
-                    $items = $app->make('sCart')->getMiniCart()['items'] ?? null;
-                } catch (\Throwable) {
-                    return null;
-                }
-
-                return is_array($items) ? array_values($items) : null;
-            },
+            $app->make(ShopLines::class),
+            static fn (): array => $_POST + $_GET,
         ));
         $app->singleton(ShopOrderEvents::class, static fn ($app) => new ShopOrderEvents(
             static fn () => $app->make(PurchaseReconciler::class),
@@ -382,7 +375,7 @@ class aPaywallServiceProvider extends ServiceProvider
                 return htmlspecialchars(($p['field'] ?? 'code') === 'label' ? $level->label : $level->code, ENT_QUOTES, 'UTF-8');
             }),
             'aPaywallDownloads' => $guard(static fn (array $p): string => $app->make(DownloadsBlock::class)->render($p)),
-            'aPaywallWithdrawal' => $guard(static fn (array $p): string => $app->make(WaiverField::class)->render()),
+            'aPaywallWithdrawal' => $guard(static fn (array $p): string => $app->make(WaiverField::class)->render($p)),
         ];
     }
 

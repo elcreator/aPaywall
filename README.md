@@ -64,7 +64,7 @@ Always call them uncached, so a cached page never carries one reader's variant t
 | `[!aPaywallLock? &id=`[+id+]`!]` | a lock mark for a listing row the reader cannot open |
 | `[!aPaywallLevel!]` | the reader's level code (`&field=`label`` for its label) |
 | `[!aPaywallDownloads!]` | the reader's downloads with fresh links. `&order=`<id>`` (thank-you page): only what that order granted; `&credit=`1``: the credit balance and a "Get with credit" button per product |
-| `[!aPaywallWithdrawal!]` | the right of withdrawal waiver checkbox for the checkout form, only when the cart holds a product |
+| `[!aPaywallWithdrawal!]` | the right of withdrawal waiver checkbox for the checkout form, only when the order will hold a product. In a quick-order form, `&product=`<id>`` (and `&option`) names the product; the request's `productId` works too |
 
 In Blade and Latte (aLatteX), `paywall()` returns the service. Examples: `{paywall()->level()}`,
 `{paywall()->allows('plus')}`, `{paywall()->locked($id)}`, and `{paywall()->listing($rows)}`, which adds
@@ -144,7 +144,8 @@ touches a product got with a credit and gives no credit back. `Credits::grant()`
 without aFina.
 
 **Right of withdrawal.** Put `[!aPaywallWithdrawal!]` (uncached) in the sCommerce checkout form. It shows the checkbox,
-required, only when the visitor's cart holds a product. When the order holds a product,
+required, only when the order will hold a product: the quick order's product (`&product`, or `productId` in the
+request), otherwise the visitor's cart. When the order holds a product,
 sCommerce requires the box (`sCommerce.CheckoutValidationRules`), and `sCommerce.BeforeOrderCreate` checks it again
 for every checkout path. The consent is stored in `meta.apaywall.withdrawal` and, once the order exists, in
 `paywall_withdrawal_consents`: time, `withdrawal.text_version`, `withdrawal.period_days` (default 14) and the SKUs.

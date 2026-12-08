@@ -3,6 +3,7 @@
 namespace Elcreator\aPaywall\Purchases;
 
 use Elcreator\aPaywall\Access\AccessRevision;
+use Elcreator\aPaywall\Support\Locks;
 use Illuminate\Database\ConnectionInterface;
 
 /**
@@ -16,8 +17,10 @@ use Illuminate\Database\ConnectionInterface;
  * A refund reported by the payment side revokes as well, whatever the order says (the shop may
  * record it later). Rights obtained with a credit are never touched here.
  *
- * Each order is changed under its `paywall_orders` row lock, then under the (user, group) locks of
- * its course groups; the access revision is raised in the same transaction as the membership.
+ * Each order is changed under its `paywall_orders` row lock, then the spend locks of its products
+ * (sorted by SKU), then the (user, group) locks of its course groups; the access revision is raised
+ * in the same transaction as the membership. A product also got with a credit keeps both rights:
+ * a refund of the order never touches the credit one.
  */
 final class PurchaseReconciler
 {
@@ -36,6 +39,7 @@ final class PurchaseReconciler
         private readonly PurchaseOrders $orders,
         private readonly CourseMembership $membership,
         private readonly AccessRevision $revisions,
+        private readonly Locks $locks,
     ) {
     }
 
@@ -85,6 +89,14 @@ final class PurchaseReconciler
             // A revoke that won the race since the check above is final.
             if ($this->orders->lock($order->source, $order->id, $order->environment, $order->userId) === PurchaseOrders::REVOKED) {
                 return null;
+            }
+
+            // The spend locks of the products, as a credit spend takes them: a spend and a grant of one product run one by one.
+            $skus = array_map(static fn (Product $product): string => $product->sku, $products);
+            sort($skus, SORT_STRING);
+
+            foreach ($skus as $sku) {
+                $this->locks->take(Locks::spend($order->userId, $sku));
             }
 
             $groups = $this->membership->lock($order->userId, array_map(static fn (Product $product): string => (string) $product->group, $products));

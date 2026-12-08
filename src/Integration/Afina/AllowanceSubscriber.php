@@ -57,10 +57,7 @@ final class AllowanceSubscriber implements EventSubscriberInterface
 
         $payload = $event->payload;
 
-        if (($payload['environment'] ?? 'live') !== $this->environment) {
-            return DeliveryOutcome::succeeded(['skipped' => 'other_environment']);
-        }
-
+        // The contract first: a payload without a member (environment included) is never acknowledged as skipped.
         if ($event->schema_version !== AllowanceContract::VERSION) {
             throw new PermanentIntegrationException('AllowanceGranted schema version ' . $event->schema_version . ' is not supported; aPaywall reads version ' . AllowanceContract::VERSION . '.');
         }
@@ -74,6 +71,10 @@ final class AllowanceSubscriber implements EventSubscriberInterface
                 'AllowanceGranted breaks contract v1: ' . $members . '.',
                 'A payload without these members usually means the minimisation policy of ' . $this->id() . ' drops them.',
             );
+        }
+
+        if ($payload['environment'] !== $this->environment) {
+            return DeliveryOutcome::succeeded(['skipped' => 'other_environment']);
         }
 
         if ($payload['allowance'] !== $this->allowance) {

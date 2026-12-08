@@ -55,7 +55,7 @@ it('takes the order lock first, then the course group locks sorted by group id',
     $log = pwLockLog();
 
     pwLockReconciler()->apply(pwOrder($buyer, ['COURSE-Y', 'COURSE-X'], id: '901'));
-    expect($log->getArrayCopy())->toBe(['order:901', ...$sorted]);
+    expect($log->getArrayCopy())->toBe(['order:901', "spend:{$buyer}:COURSE-X", "spend:{$buyer}:COURSE-Y", ...$sorted]);
 
     $log->exchangeArray([]);
     pwLockReconciler()->refunded('scommerce', '901', 'live');
@@ -168,3 +168,35 @@ it('charges one credit when two spends of a product race with live and test cred
         ->and(DB::table('paywall_entitlements')->where('origin', 'credit')->count())->toBe(1)
         ->and($credits->balance($user))->toBe(1);
 });
+
+it('serialises an order grant and a credit spend of one product, and keeps both rights', function () {
+    pwShop(pwLevelSets()['two levels'][0]);
+    $user = pwUser();
+    pwCredits($user, 2);
+    $credits = PwState::$app->make(Credits::class);
+    $entitlements = PwState::$app->make(Entitlements::class);
+    $fired = false;
+
+    // The order is paid in full right after the spend's quick look: under the lock the spend sees it and charges nothing.
+    DB::listen(function ($query) use (&$fired, $user): void {
+        if (!$fired && str_starts_with(strtolower($query->sql), 'select') && str_contains($query->sql, 'paywall_entitlements')) {
+            $fired = true;
+            pwLockReconciler()->apply(pwOrder($user, ['PACK-ALPHA'], id: '911'));
+        }
+    });
+
+    expect($credits->spend($user, 'PACK-ALPHA'))->toBe(Credits::ALREADY_AVAILABLE)
+        ->and($fired)->toBeTrue()
+        ->and($credits->balance($user))->toBe(2);
+
+    // The other way round: a product got with a credit, then bought; the refund leaves the credit right.
+    expect($credits->spend($user, 'PACK-BETA'))->toBe(Credits::SPENT)
+        ->and(pwLockReconciler()->apply(pwOrder($user, ['PACK-BETA'], id: '912'))->receipt())->toBe(['granted' => 1, 'existing' => 0, 'revoked' => 0])
+        ->and(DB::table('paywall_entitlements')->where('sku', 'PACK-BETA')->pluck('origin')->sort()->values()->all())->toBe(['credit', 'order']);
+
+    pwLockReconciler()->refunded('scommerce', '912', 'live');
+    expect($entitlements->has($user, 'PACK-BETA'))->toBeTrue()
+        ->and($credits->balance($user))->toBe(1)
+        ->and(DB::table('paywall_entitlements')->where('sku', 'PACK-BETA')->whereNull('revoked_at')->value('origin'))->toBe('credit');
+});
+
