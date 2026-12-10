@@ -120,7 +120,8 @@ same transaction: the member's next request has the new level without a new sign
 the aFina envelope with schema 1 and entity `member`. The payload holds `local_user_id` (digits), `environment`,
 `past_due`, `reason`, `revision` (from 1, per member) and `changed_at` (RFC 3339), plus the optional `level`,
 `plan_code`, `access_until` and `subscription_id`; no `level` means the subscriptions give none (`ended`,
-`grace_expired`).
+`grace_expired`). Only subscriptions of an environment still in `orders.environments` give a level: after taking
+one out, `php artisan apaywall:level <id> --sync` removes the access only its subscriptions gave.
 
 - **Publisher.** Only events of the aFina source `subscriptions.source` (default `afinasubscriptions`) count; others
   are skipped, because each publisher numbers its revisions on its own.

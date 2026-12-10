@@ -187,7 +187,7 @@ final class LevelGrants
     /** The subscription source that keeps a level only by its grace window, or null. */
     public function pastDue(int $userId): ?array
     {
-        $row = $this->db->table(self::SOURCES)->where('user_id', $userId)->where('source', self::SUBSCRIPTION)
+        $row = $this->holders->levelSources($userId)->where('source', self::SUBSCRIPTION)
             ->where('past_due', true)->whereNotNull('level')->orderBy('access_until')->first();
 
         return $row === null ? null : (array) $row;
@@ -219,7 +219,7 @@ final class LevelGrants
         $added = $this->ownedGroups($userId);
         // Groups the package added that the configuration no longer names are locked in the same sorted pass.
         $existing = array_flip($this->membership->lock($userId, array_merge($levels->groupNames(), array_keys($added)), false));
-        $needed = array_flip($this->db->table(self::SOURCES)->where('user_id', $userId)->whereNotNull('level')
+        $needed = array_flip($this->holders->levelSources($userId)->whereNotNull('level')
             ->lockForUpdate()->pluck('level')->map(static fn ($l): string => (string) $l)->all());
         $changed = false;
 

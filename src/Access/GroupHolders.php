@@ -7,6 +7,7 @@ use Elcreator\aPaywall\Purchases\CourseGroups;
 use Elcreator\aPaywall\Purchases\Entitlements;
 use Elcreator\aPaywall\Subscriptions\LevelGrants;
 use Illuminate\Database\ConnectionInterface;
+use Illuminate\Database\Query\Builder;
 
 /**
  * The one ownership rule for group memberships the package manages. Holders are active purchase
@@ -45,8 +46,18 @@ final class GroupHolders
             }
         }
 
-        return $codes !== [] && $this->db->table(LevelGrants::SOURCES)->where('user_id', $userId)->whereIn('level', $codes)
-            ->lockForUpdate()->exists();
+        return $codes !== [] && $this->levelSources($userId)->whereIn('level', $codes)->lockForUpdate()->exists();
+    }
+
+    /**
+     * The user's level sources that count: a subscription only of an environment in `orders.environments`,
+     * so a test subscription stops giving its level once `test` is taken out (a level sync then removes it).
+     */
+    public function levelSources(int $userId): Builder
+    {
+        return $this->db->table(LevelGrants::SOURCES)->where('user_id', $userId)->where(function (Builder $q): void {
+            $q->where('source', '!=', LevelGrants::SUBSCRIPTION)->orWhereIn('ref', $this->entitlements->environments());
+        });
     }
 
     /** Whether the package added the membership, for either holder. */

@@ -124,6 +124,7 @@ it('applies the newest state without waiting for a missing revision', function (
 });
 
 it('keeps the subscriptions of each environment apart', function () {
+    pwBoot($this->levels, ['orders' => ['environments' => ['live', 'test']]]);
     $user = pwUser();
     pwApply($user, 1, 'plus');
 
@@ -591,4 +592,24 @@ it('ends a level whose source ended while another held level has lost its group,
         ->and(pwGrants()->missingGroups())->toBe(['Plus readers'])
         ->and(pwGrants()->sync($user))->toBeFalse()
         ->and(pwGrants()->missingGroups())->toBe(['Plus readers']);
+});
+
+it('stops counting subscriptions of an environment taken out of the configuration once the levels are synced (review W03f)', function () {
+    pwBoot($this->levels, ['orders' => ['environments' => ['live', 'test']]]);
+    $tester = pwUser();
+    $member = pwUser();
+    pwApply($tester, 1, 'pro', ['environment' => 'test']);
+    pwApply($member, 1, 'plus');
+
+    PwState::$app['config']->set('cms.settings.aPaywall.orders.environments', ['live']);
+    foreach ([Elcreator\aPaywall\Purchases\OrderPolicy::class, Elcreator\aPaywall\Purchases\Entitlements::class, Elcreator\aPaywall\Access\GroupHolders::class, LevelGrants::class] as $service) {
+        PwState::$app->forgetInstance($service);
+    }
+
+    expect(pwGroupsOf($tester))->toBe(['Pro readers'])
+        ->and(pwGrants()->sync($tester))->toBeTrue()
+        ->and(pwGroupsOf($tester))->toBe([])
+        ->and(pwGrants()->addedGroups($tester))->toBe([])
+        ->and(pwGrants()->sync($member))->toBeFalse()
+        ->and(pwGroupsOf($member))->toBe(['Plus readers']);
 });
