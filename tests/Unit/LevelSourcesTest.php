@@ -273,3 +273,57 @@ it('checks every member of the membership contract', function () {
             'past_due' => 'no', 'reason' => 'x', 'revision' => 0, 'changed_at' => 'yesterday'])))
         ->toBe(['/local_user_id', '/environment', '/level', '/past_due', '/reason', '/revision', '/changed_at']);
 });
+
+it('shows a past due member a notice with the access end, uncached only (scenario 8)', function () {
+    PwState::$app['config']->set('cms.settings.aPaywall.subscriptions.billing_page', '/account/billing');
+    PwState::$app->forgetInstance(Elcreator\aPaywall\Content\PastDueBanner::class);
+    $banner = PwState::$app->make(Elcreator\aPaywall\Content\PastDueBanner::class);
+    $user = pwUser();
+    pwApply($user, 1, 'plus');
+    PwState::$site->userId = $user;
+
+    expect($banner->render())->toBe('');
+
+    pwApply($user, 2, 'plus', ['past_due' => true, 'reason' => 'past_due', 'access_until' => '2026-12-17T10:00:00.000Z']);
+    $html = $banner->render();
+
+    expect($html)->toContain('Your Plus access continues until 2026-12-17.')
+        ->toContain('href="/account/billing"')->toContain('Update payment method')
+        ->and(PwState::$headers)->toContain('Vary: Cookie');
+
+    PwState::$site->userId = pwUser();
+    expect($banner->render())->toBe('');
+
+    PwState::$site->userId = $user;
+    PwState::$site->buildingPageCache = true;
+    expect($banner->render())->toBe('')
+        ->and(PwState::$site->warnings)->toContain('aPaywall: [[aPaywallPastDue]] was called cached; call it uncached as [!aPaywallPastDue!].');
+
+    // Ended by the grace window: no level, no notice.
+    PwState::$site->buildingPageCache = false;
+    pwApply($user, 3, null, ['reason' => 'grace_expired']);
+    expect($banner->render())->toBe('');
+});
+
+it('gives, shows and takes a manual level from the command line, with a reason', function () {
+    $user = pwUser();
+    $run = function (array $input) use (&$output): int {
+        $command = new Elcreator\aPaywall\Console\LevelCommand();
+        $command->setLaravel(PwState::$app);
+        $output = new Symfony\Component\Console\Output\BufferedOutput();
+
+        return $command->run(new Symfony\Component\Console\Input\ArrayInput($input), $output);
+    };
+
+    expect($run(['user' => (string) $user, 'level' => 'pro']))->toBe(1)
+        ->and($output->fetch())->toContain('--reason')
+        ->and($run(['user' => (string) $user, 'level' => 'nope', '--reason' => 'Comp']))->toBe(1)
+        ->and($run(['user' => (string) $user, 'level' => 'pro', '--reason' => 'Press pass']))->toBe(0)
+        ->and($output->fetch())->toContain('is at level pro')->toContain('manual pro (Press pass)')
+        ->and(pwGroupsOf($user))->toBe(['Pro readers'])
+        ->and(pwGrants()->sources($user)[0]['actor'])->toBe('cli')
+        ->and($run(['user' => (string) $user, '--revoke' => true, '--reason' => 'Ended']))->toBe(0)
+        ->and(pwGroupsOf($user))->toBe([])
+        ->and($run(['user' => (string) $user, '--sync' => true]))->toBe(0)
+        ->and($output->fetch())->toContain('is at level basic');
+});

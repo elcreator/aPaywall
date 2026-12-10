@@ -11,8 +11,10 @@ use Elcreator\aPaywall\Ads\AdSlots;
 use Elcreator\aPaywall\Cache\CachePolicy;
 use Elcreator\aPaywall\Console\BumpCommand;
 use Elcreator\aPaywall\Console\CheckCommand;
+use Elcreator\aPaywall\Console\LevelCommand;
 use Elcreator\aPaywall\Console\TvCommand;
 use Elcreator\aPaywall\Content\ContentGate;
+use Elcreator\aPaywall\Content\PastDueBanner;
 use Elcreator\aPaywall\Content\RefusedPage;
 use Elcreator\aPaywall\Content\Upsell;
 use Elcreator\aPaywall\Credits\Credits;
@@ -66,7 +68,8 @@ use Illuminate\Contracts\Events\Dispatcher;
  * - `aPaywallLock`     a lock mark for a document in a listing (`&id`);
  * - `aPaywallLevel`    the reader's level code, or its label with `&field=`label``;
  * - `aPaywallDownloads` the reader's downloads (`&order`, `&credit=1`);
- * - `aPaywallWithdrawal` the right of withdrawal waiver checkbox for the checkout form.
+ * - `aPaywallWithdrawal` the right of withdrawal waiver checkbox for the checkout form;
+ * - `aPaywallPastDue`  a notice for a member whose renewal failed, kept by the grace window.
  *
  * One-off products: an aFina consumer per environment grants them for paid orders (when aFina is
  * installed), sCommerce checkout hooks ask for the waiver, and two routes serve downloads and
@@ -95,7 +98,7 @@ class aPaywallServiceProvider extends ServiceProvider
 
         self::bind($this->app);
 
-        $this->commands([CheckCommand::class, TvCommand::class, BumpCommand::class]);
+        $this->commands([CheckCommand::class, TvCommand::class, BumpCommand::class, LevelCommand::class]);
 
         self::subscribe($this->app);
     }
@@ -268,6 +271,13 @@ class aPaywallServiceProvider extends ServiceProvider
             $app->make(Locks::class),
             $app->make(AccessRevision::class),
         ));
+        $app->singleton(PastDueBanner::class, static fn ($app) => new PastDueBanner(
+            $app->make(LevelGrants::class),
+            $app->make(Levels::class),
+            $app->make(Site::class),
+            $app->make(CachePolicy::class),
+            trim((string) ($settings()['subscriptions']['billing_page'] ?? '')),
+        ));
         $app->singleton(PurchaseReconciler::class, static fn ($app) => new PurchaseReconciler(
             $db($app),
             $catalog,
@@ -402,6 +412,7 @@ class aPaywallServiceProvider extends ServiceProvider
             }),
             'aPaywallDownloads' => $guard(static fn (array $p): string => $app->make(DownloadsBlock::class)->render($p)),
             'aPaywallWithdrawal' => $guard(static fn (array $p): string => $app->make(WaiverField::class)->render($p)),
+            'aPaywallPastDue' => $guard(static fn (array $p): string => $app->make(PastDueBanner::class)->render()),
         ];
     }
 
