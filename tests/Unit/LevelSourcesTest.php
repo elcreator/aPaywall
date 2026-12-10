@@ -183,6 +183,29 @@ it('forgets a membership it added once an admin removed it, and never takes a la
         ->and(pwGroupsOf($user))->toBe(['Plus readers']);
 });
 
+it('leaves a level group it added once the level configuration no longer names it', function () {
+    $user = pwUser();
+    $other = pwUser();
+    pwApply($user, 1, 'pro');
+    pwApply($other, 1, 'enterprise');
+    pwGroup('Premium readers');
+
+    // "Pro readers" renamed to "Premium readers" in the configuration, the enterprise level removed.
+    $levels = array_values(array_filter(pwLevelSets()[PW_FIVE][0], static fn (array $l): bool => $l['code'] !== 'enterprise'));
+    $levels[2]['group'] = 'Premium readers';
+    PwState::$app['config']->set('cms.settings.aPaywall.levels', $levels);
+    PwState::$app->forgetInstance(Levels::class);
+    PwState::$app->forgetInstance(LevelGrants::class);
+
+    expect(pwGrants()->sync($user))->toBeTrue()
+        ->and(pwGroupsOf($user))->toBe(['Premium readers'])
+        ->and(pwGrants()->addedGroups($user))->toBe(['Premium readers'])
+        ->and(pwGrants()->sync($other))->toBeTrue()
+        ->and(pwGroupsOf($other))->toBe([])
+        ->and(pwGrants()->addedGroups($other))->toBe([])
+        ->and(pwGrants()->sync($other))->toBeFalse();
+});
+
 it('joins the first group of a level with several, and none when the member has one of them', function () {
     $user = pwUser();
     $admin = pwUser('Team admins');

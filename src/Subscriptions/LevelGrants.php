@@ -14,7 +14,8 @@ use Illuminate\Database\ConnectionInterface;
  * Levels from sources: a subscription per environment, a manual assignment, later a Buy Me a Coffee
  * membership. Each source keeps one row per user with the level it gives (or none). The user is in
  * a group of every level some source gives; a level group no source gives any more is left only
- * when the package added that membership, so one an admin gave in the manager stays.
+ * when the package added that membership, so one an admin gave in the manager stays. The same goes
+ * for an added group the level configuration no longer names.
  *
  * A level joins the first of its groups that exists in EVO; a member already in any group of the
  * level keeps it. Every change runs in one transaction: the user's `levels:<id>` lock, then the
@@ -172,10 +173,11 @@ final class LevelGrants
     private function syncLocked(int $userId): bool
     {
         $levels = $this->levels();
-        $existing = array_flip($this->membership->lock($userId, $levels->groupNames(), false));
+        $added = array_flip($this->addedGroups($userId));
+        // Groups the package added that the configuration no longer names are locked in the same sorted pass.
+        $existing = array_flip($this->membership->lock($userId, array_merge($levels->groupNames(), array_keys($added)), false));
         $needed = array_flip($this->db->table(self::SOURCES)->where('user_id', $userId)->whereNotNull('level')
             ->lockForUpdate()->pluck('level')->map(static fn ($l): string => (string) $l)->all());
-        $added = array_flip($this->addedGroups($userId));
         $changed = false;
 
         foreach ($levels->all() as $level) {
@@ -219,6 +221,16 @@ final class LevelGrants
                     unset($added[$group]);
                 }
             }
+        }
+
+        // A group the package added that no level names any more (renamed or removed) is left.
+        foreach (array_diff(array_map('strval', array_keys($added)), $levels->groupNames()) as $group) {
+            if (isset($existing[$group]) && $this->groups->isMember($userId, $group)) {
+                $this->groups->leave($userId, $group);
+                $changed = true;
+            }
+
+            $this->db->table(self::GROUPS)->where('user_id', $userId)->where('group_name', $group)->delete();
         }
 
         if ($changed) {
