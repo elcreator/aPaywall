@@ -3,6 +3,8 @@
 use Elcreator\aPaywall\Access\SessionRefresher;
 use Elcreator\aPaywall\Levels\Levels;
 use Elcreator\aPaywall\Paywall;
+use Elcreator\aPaywall\Purchases\Catalog;
+use Elcreator\aPaywall\Purchases\PurchaseReconciler;
 use Elcreator\aPaywall\Purchases\MissingGroup;
 use Elcreator\aPaywall\Subscriptions\LevelGrants;
 use Elcreator\aPaywall\Subscriptions\LevelMap;
@@ -354,4 +356,43 @@ it('gives, shows and takes a manual level from the command line, with a reason',
         ->and(pwGroupsOf($user))->toBe([])
         ->and($run(['user' => (string) $user, '--sync' => true]))->toBe(0)
         ->and($output->fetch())->toContain('is at level basic');
+});
+
+it('keeps a retired level group that a purchase still needs, and drops only the level ownership', function () {
+    $user = pwUser();
+    $levels = pwLevelSets()[PW_FIVE][0];
+    pwShop($levels, ['products' => ['COURSE-X' => ['label' => 'Course X', 'group' => 'Course X readers']]]);
+    pwApply($user, 1, 'pro');
+
+    // "Pro readers" stops being the pro level's group and becomes the group of the course.
+    pwGroup('Premium readers');
+    $levels[2]['group'] = 'Premium readers';
+    PwState::$app['config']->set('cms.settings.aPaywall.levels', $levels);
+    PwState::$app['config']->set('cms.settings.aPaywall.products', ['COURSE-X' => ['label' => 'Course X', 'group' => 'Pro readers']]);
+    foreach ([Levels::class, LevelGrants::class, Catalog::class, PurchaseReconciler::class] as $abstract) {
+        PwState::$app->forgetInstance($abstract);
+    }
+
+    PwState::$app->make(PurchaseReconciler::class)->apply(pwOrder($user, ['COURSE-X']));
+    pwGrants()->sync($user);
+
+    expect(pwGroupsOf($user))->toContain('Pro readers')
+        ->and(pwGrants()->addedGroups($user))->not->toContain('Pro readers');
+});
+
+it('does not treat a membership in a deleted and recreated group as the level\'s', function () {
+    $user = pwUser();
+    pwApply($user, 1, 'plus');
+    expect(pwGrants()->addedGroups($user))->toBe(['Plus readers']);
+
+    // The group is deleted in EVO and created again under the same name, an admin adds the user.
+    DB::table('member_groups')->where('member', $user)->delete();
+    DB::table('membergroup_names')->where('id', pwGroup('Plus readers'))->delete();
+    $id = (int) DB::table('membergroup_names')->insertGetId(['name' => 'Plus readers']);
+    DB::table('member_groups')->insert(['user_group' => $id, 'member' => $user]);
+    pwApply($user, 2, null);
+
+    expect(pwGrants()->sync($user))->toBeFalse()
+        ->and(pwGroupsOf($user))->toBe(['Plus readers'])
+        ->and(pwGrants()->addedGroups($user))->toBe([]);
 });

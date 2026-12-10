@@ -6,6 +6,7 @@ use Elcreator\aPaywall\Access\AccessRevision;
 use Elcreator\aPaywall\Levels\Levels;
 use Elcreator\aPaywall\Purchases\CourseGroups;
 use Elcreator\aPaywall\Purchases\CourseMembership;
+use Elcreator\aPaywall\Purchases\Entitlements;
 use Elcreator\aPaywall\Purchases\MissingGroup;
 use Elcreator\aPaywall\Support\Locks;
 use Illuminate\Database\ConnectionInterface;
@@ -41,6 +42,7 @@ final class LevelGrants
         private readonly CourseMembership $membership,
         private readonly Locks $locks,
         private readonly AccessRevision $revisions,
+        private readonly Entitlements $entitlements,
     ) {
     }
 
@@ -190,7 +192,7 @@ final class LevelGrants
     private function syncLocked(int $userId): bool
     {
         $levels = $this->levels();
-        $added = array_flip($this->addedGroups($userId));
+        $added = $this->ownedGroups($userId);
         // Groups the package added that the configuration no longer names are locked in the same sorted pass.
         $existing = array_flip($this->membership->lock($userId, array_merge($levels->groupNames(), array_keys($added)), false));
         $needed = array_flip($this->db->table(self::SOURCES)->where('user_id', $userId)->whereNotNull('level')
@@ -216,7 +218,9 @@ final class LevelGrants
             if (isset($needed[$level->code])) {
                 if (!in_array(true, $member, true)) {
                     $this->groups->join($userId, $groups[0]);
-                    $this->db->table(self::GROUPS)->insertOrIgnore(['user_id' => $userId, 'group_name' => $groups[0], 'added_at' => date('Y-m-d H:i:s')]);
+                    $this->db->table(self::GROUPS)->insertOrIgnore([
+                        'user_id' => $userId, 'group_name' => $groups[0], 'group_id' => (int) $this->groups->id($groups[0]), 'added_at' => date('Y-m-d H:i:s'),
+                    ]);
                     $member[$groups[0]] = true;
                     $added[$groups[0]] = true;
                     $changed = true;
@@ -224,16 +228,16 @@ final class LevelGrants
             } else {
                 foreach ($groups as $group) {
                     if ($member[$group] && isset($added[$group])) {
-                        $this->groups->leave($userId, $group);
-                        $member[$group] = false;
-                        $changed = true;
+                        $left = $this->release($userId, $group);
+                        $member[$group] = !$left;
+                        $changed = $changed || $left;
                     }
                 }
             }
 
-            // A membership the package added and that is gone is no longer the package's: one an admin gives later stays.
+            // A membership the package added and that is gone (or now kept by a purchase) is no longer the level's: one an admin gives later stays.
             foreach ($groups as $group) {
-                if (!$member[$group] && isset($added[$group])) {
+                if (isset($added[$group]) && (!$member[$group] || !isset($needed[$level->code]))) {
                     $this->db->table(self::GROUPS)->where('user_id', $userId)->where('group_name', $group)->delete();
                     unset($added[$group]);
                 }
@@ -243,8 +247,7 @@ final class LevelGrants
         // A group the package added that no level names any more (renamed or removed) is left.
         foreach (array_diff(array_map('strval', array_keys($added)), $levels->groupNames()) as $group) {
             if (isset($existing[$group]) && $this->groups->isMember($userId, $group)) {
-                $this->groups->leave($userId, $group);
-                $changed = true;
+                $changed = $this->release($userId, $group) || $changed;
             }
 
             $this->db->table(self::GROUPS)->where('user_id', $userId)->where('group_name', $group)->delete();
@@ -255,6 +258,48 @@ final class LevelGrants
         }
 
         return $changed;
+    }
+
+    /**
+     * The groups the package added for the user, by name. A row of a group that was deleted (or
+     * deleted and created again: another id) is not the package's any more and is dropped.
+     *
+     * @return array<string, true>
+     */
+    private function ownedGroups(int $userId): array
+    {
+        $owned = [];
+
+        foreach ($this->db->table(self::GROUPS)->where('user_id', $userId)->get(['group_name', 'group_id']) as $row) {
+            $name = (string) $row->group_name;
+
+            if ($this->groups->id($name) === (int) $row->group_id) {
+                $owned[$name] = true;
+            } else {
+                $this->db->table(self::GROUPS)->where('user_id', $userId)->where('group_name', $name)->delete();
+            }
+        }
+
+        return $owned;
+    }
+
+    /**
+     * Leaves a group the package added for a level, unless an active purchase right still needs it:
+     * then the membership stays and the right owns it from now on.
+     *
+     * @return bool whether the membership was removed
+     */
+    private function release(int $userId, string $group): bool
+    {
+        if ($this->entitlements->groupHeld($userId, $group)) {
+            $this->entitlements->claimGroup($userId, $group);
+
+            return false;
+        }
+
+        $this->groups->leave($userId, $group);
+
+        return true;
     }
 
     private function levels(): Levels

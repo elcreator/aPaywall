@@ -39,6 +39,7 @@ return new class extends Migration
                 $table->comment('aPaywall: level group memberships the package added, and may therefore remove');
                 $table->unsignedInteger('user_id');
                 $table->string('group_name', 191);
+                $table->unsignedInteger('group_id')->default(0);
                 $table->timestamp('added_at')->nullable();
                 $table->primary(['user_id', 'group_name']);
             });

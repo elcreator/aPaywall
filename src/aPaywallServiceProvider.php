@@ -296,6 +296,7 @@ class aPaywallServiceProvider extends ServiceProvider
             $app->make(CourseMembership::class),
             $app->make(Locks::class),
             $app->make(AccessRevision::class),
+            $app->make(Entitlements::class),
         ));
         $app->singleton(PastDueBanner::class, static fn ($app) => new PastDueBanner(
             $app->make(LevelGrants::class),
