@@ -35,6 +35,20 @@ All notable changes to this package are recorded here. The format follows
   routes and checkout hooks fail closed and quietly (empty output, 403, generic refusal) before the migration or with
   a broken configuration.
 
+- Levels from subscriptions: an aFina consumer per environment of `MembershipLevelChanged` v1 gives and takes the
+  level in revision order (repeats and late events change nothing, a replay after the end cannot re-grant), with
+  `subscriptions.from_plans` and `subscriptions.from_levels` mapping plans and published levels to site levels; an
+  unmapped level fails the delivery.
+- Level sources per user (`paywall_level_sources`: subscription per environment, manual, later Buy Me a Coffee): a
+  level group is joined while any source gives the level and left only when the package added it; changes run under
+  the user's levels lock, then the (user, group) locks, with the access revision raised in the same transaction.
+- `apaywall:level` shows a user's level and sources, gives or takes a manual level with a reason, and re-syncs the
+  level groups; `apaywall:check` also checks the subscription mapping.
+- Snippet `aPaywallPastDue`: a notice for a member kept only by the grace window, with the access end and a link to
+  `subscriptions.billing_page`.
+- Read-only eMCP tools `paywall.level` (a member's level, groups and sources, e-mail masked) and `paywall.health`,
+  on aFina's MCP layer (`mcp.enabled`, `mcp.server`, permission `afina_view`).
+
 ### Changed
 
 - `aPaywallServiceProvider::version()` reads the installed version from composer (`dev` outside composer) and

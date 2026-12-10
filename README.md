@@ -29,6 +29,11 @@ paid shop orders, signed downloads and download credits.
   user's right in the database. Any refusal answers the same 403.
 - **Download credits.** A subscription package grants credits per period (`AllowanceGranted`). A credit buys any
   product marked `credit` for good; unused credits lapse at the end of their period.
+- **Levels from subscriptions.** A subscription package's `MembershipLevelChanged` gives and takes the level, in
+  revision order. A level can also be given by hand with a reason; each source counts on its own, so ending one keeps
+  a level another still gives.
+- **AI agents.** With eMCP, the read-only `paywall.level` and `paywall.health` tools show a member's level and its
+  sources, and the state of the package.
 
 Requirements: PHP 8.3+ and Evolution CMS 3.5.9+. Products need aFina 0.1.5+; the checkout waiver needs sCommerce.
 
@@ -67,6 +72,7 @@ Always call them uncached, so a cached page never carries one reader's variant t
 | `` [!aPaywallLock? &id=`[+id+]`!] `` | a lock mark for a listing row the reader cannot open |
 | `[!aPaywallLevel!]` | the reader's level code (`` &field=`label` `` for its label) |
 | `[!aPaywallDownloads!]` | the reader's downloads with fresh links. `` &order=`<id>` `` (thank-you page): only what that order granted; `` &credit=`1` ``: the credit balance and a "Get with credit" button per product |
+| `[!aPaywallPastDue!]` | a notice for a member whose renewal failed and whose level is kept by the grace window, with the access end and a link to `subscriptions.billing_page` |
 | `[!aPaywallWithdrawal!]` | the right of withdrawal waiver checkbox for the checkout form, only when the order will hold a product. In a quick-order form, `` &product=`<id>` `` (and `&option`) names the product; the request's `productId` works too |
 
 In Blade and Latte (aLatteX), `paywall()` returns the service. Examples: `{paywall()->level()}`,
@@ -96,6 +102,49 @@ For a private document, `canRead()` checks what the core checks as well: one of 
 the reader's document groups (read from the database). A reader who has the level through a user group that does not
 open the document is locked too, labelled "Restricted": no upgrade would open it. A reader below the level sees the
 level's label.
+
+## Levels from subscriptions and by hand
+
+A level has sources, one row each per user in `paywall_level_sources`: a subscription per environment, a manual
+level, later a Buy Me a Coffee membership. The user is in a group of every level some source gives, the first of the
+level's groups that exists in EVO; a member already in any group of the level keeps it. A level group no source gives
+any more is left only when aPaywall added that membership (`paywall_level_groups`), so a membership an admin gave in
+the manager stays. Groups are written row by row (`\UserManager::setGroups()` replaces every group of a user), under
+the user's `levels` lock and then the (user, group) locks sorted by group id, and the access revision is raised in the
+same transaction: the member's next request has the new level without a new sign-in.
+
+**Subscriptions.** With aFina installed, a consumer per environment in `orders.environments`
+(`apaywall/<env>/membership.v1`) reads `MembershipLevelChanged` v1 (`Elcreator\aPaywall\Subscriptions\MembershipContract`):
+the aFina envelope with schema 1 and entity `member`. The payload holds `local_user_id` (digits), `environment`,
+`past_due`, `reason`, `revision` (from 1, per member) and `changed_at` (RFC 3339), plus the optional `level`,
+`plan_code`, `access_until` and `subscription_id`; no `level` means the subscriptions give none (`ended`,
+`grace_expired`).
+
+- **Order.** The payload is the member's state after the change. An event applies only when its `revision` is above
+  the stored one: an equal one is a repeat, a lower one arrived late and changes nothing. A gap is not waited for. The
+  source row is never deleted, so a replayed `subscribed` after `ended` cannot bring the level back.
+- **Mapping.** `subscriptions.from_plans` maps a plan code to a level and wins; `subscriptions.from_levels` maps a
+  published level. A published level without an entry gives the level of the same code. A code that names no level
+  fails the delivery (`apaywall:check` reports such entries); map it and redeliver. So does a level whose groups do
+  not exist in EVO.
+- **Past due.** The level stays while the grace window keeps it; `past_due` and `access_until` are stored with the
+  source for `[!aPaywallPastDue!]`.
+
+**By hand.** `php artisan apaywall:level <id>` shows a user's level and sources; `apaywall:level <id> <level>
+--reason="Press pass"` gives a manual level, `--revoke --reason=...` takes it back, and `--sync` brings the groups in
+line with the sources (e.g. after the level groups changed). From code: `app(LevelGrants::class)->manual($id, $level,
+$reason, $actor)`, or `assign()` for a source of your own.
+
+## AI agents (MCP)
+
+With eMCP (`evolution-cms/emcp`) and aFina installed, aPaywall registers two read-only tools on the eMCP server
+`mcp.server` (default `content`; `mcp.enabled` turns them off). They run as the manager eMCP signs in and need aFina's
+`afina_view` permission.
+
+| Tool | Answer |
+|---|---|
+| `paywall.level` | for a web user id: the level and label, the level groups (and which aPaywall added), every source with its revision, `past_due`, access end, reason and actor; the e-mail masked (`j***@e***.com`) |
+| `paywall.health` | version, tables, configuration problems (levels, missing groups, unmapped plans), members per level, sources by kind with the past due count, the membership consumers |
 
 ## One-off products, downloads and credits
 
@@ -137,7 +186,8 @@ user, and checks the right in the database on every request. Responses are `priv
 database. Any failure, e.g. before `artisan migrate`, is refused with the same 403.
 
 **Credits.** A consumer of `AllowanceGranted` (`apaywall/<env>/credits.v1`) adds credits of the `credits.allowance`
-kind once per `allowance_id`. Contract v1 (`Elcreator\aPaywall\Credits\AllowanceContract`): the aFina envelope with
+kind once per `allowance_id` (aFinaSubscriptions: `afsub:<period uuid>:<kind>`), so a second event for the same
+allowance adds nothing. Contract v1 (`Elcreator\aPaywall\Credits\AllowanceContract`): the aFina envelope with
 event type `AllowanceGranted`, schema 1 and entity `subscription`. The payload holds `allowance_id`, `environment`,
 `local_user_id` (digits), `allowance`, `quantity` (1-1000), `period_start` and `period_end` (RFC 3339), plus the
 optional `subscription_id` and `plan_ref`. `POST paywall/credit` (`sku`, `return`, `_token`) spends the credit that
