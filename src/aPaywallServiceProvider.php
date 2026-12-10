@@ -115,6 +115,29 @@ class aPaywallServiceProvider extends ServiceProvider
         if ($this->app->bound('router')) {
             $this->loadRoutesFrom(dirname(__DIR__) . '/routes/web.php');
         }
+
+        self::registerMcpTools($this->app);
+    }
+
+    /**
+     * Offers the read-only `paywall.*` tools to AI agents when eMCP (evolution-cms/emcp) is installed,
+     * on aFina's shared admin and MCP layer (manager identity, permissions, error results). Without
+     * either nothing under Mcp is loaded.
+     */
+    public static function registerMcpTools(Container $app): bool
+    {
+        $registry = 'EvolutionCMS\eMCP\Services\ToolRegistry';
+
+        if (!(bool) $app['config']->get('cms.settings.' . self::NAME . '.mcp.enabled', true)
+            || !interface_exists('EvolutionCMS\eMCP\Contracts\ToolProvider') || !class_exists($registry)
+            || !class_exists('Elcreator\aFina\Mcp\AfinaTool')) {
+            return false;
+        }
+
+        \Elcreator\aFina\Mcp\Compat::ensure();
+        $app->make($registry)->register(new Mcp\ToolProvider());
+
+        return true;
     }
 
     /**

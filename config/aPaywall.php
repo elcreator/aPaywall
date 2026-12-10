@@ -130,6 +130,14 @@ return [
         'billing_page' => env('APAYWALL_BILLING_PAGE', ''),
     ],
 
+    // Read-only tools for AI agents (paywall.level, paywall.health) when eMCP and aFina are installed; they need
+    // aFina's afina_view permission.
+    'mcp' => [
+        'enabled' => true,
+        // The eMCP server the tools join.
+        'server' => 'content',
+    ],
+
     // The right of withdrawal waiver for digital content in a one-off purchase (LB-EU-DIGITAL-WAIVER,
     // LB-SK-DIGITAL-WAIVER in docs/legal-basis.md).
     'withdrawal' => [
