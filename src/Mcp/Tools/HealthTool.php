@@ -10,7 +10,7 @@ use Laravel\Mcp\Server\Attributes\Name;
 use Laravel\Mcp\Server\Tools\Annotations\IsReadOnly;
 
 #[Name('paywall.health')]
-#[Description('Read-only. aPaywall at a glance: version, whether its tables exist, configuration problems (levels, missing EVO groups, unmapped subscription plans), members per level, level sources by kind with how many are past due, and the aFina membership consumers registered per environment.')]
+#[Description('Read-only. aPaywall at a glance: version, whether its tables exist, configuration problems (levels, missing EVO groups, unmapped subscription levels, refused plan mappings), members per level, level sources by kind with how many are past due, and the aFina membership consumers registered per environment.')]
 #[IsReadOnly]
 class HealthTool extends PaywallTool
 {

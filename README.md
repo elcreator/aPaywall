@@ -148,7 +148,7 @@ With eMCP (`evolution-cms/emcp`) and aFina installed, aPaywall registers two rea
 | Tool | Answer |
 |---|---|
 | `paywall.level` | for a web user id: the level and label, the level groups (and which aPaywall added), every source with its revision, `past_due`, access end, reason and actor; the e-mail masked (`j***@e***.com`) |
-| `paywall.health` | version, tables, configuration problems (levels, missing groups, unmapped plans), members per level, sources by kind with the past due count, the membership consumers |
+| `paywall.health` | version, tables, configuration problems (levels, missing groups, unmapped levels, refused plan mappings), members per level, sources by kind with the past due count, the membership consumers |
 
 ## One-off products, downloads and credits
 
