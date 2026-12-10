@@ -26,9 +26,16 @@ final class LevelMap
     /** @param array<string, mixed> $config the `subscriptions` settings */
     public static function fromConfig(array $config, Levels $levels): self
     {
-        $map = static fn (mixed $value): array => is_array($value)
-            ? array_map(static fn ($v): string => is_string($v) ? trim($v) : '', array_filter($value, 'is_string', ARRAY_FILTER_USE_KEY))
-            : [];
+        $map = static function (mixed $value): array {
+            $out = [];
+
+            // Keys are cast back: PHP turns an all-digit code such as "2026" into an integer key.
+            foreach (is_array($value) ? $value : [] as $from => $to) {
+                $out[(string) $from] = is_string($to) ? trim($to) : '';
+            }
+
+            return $out;
+        };
 
         return new self($levels, $map($config['from_plans'] ?? []), $map($config['from_levels'] ?? []));
     }
@@ -52,7 +59,7 @@ final class LevelMap
             }
 
             foreach ($entries as $from => $to) {
-                if (!is_string($from) || !is_string($to) || !$levels->has(trim($to))) {
+                if (!is_string($to) || !$levels->has(trim($to))) {
                     $problems[] = '`subscriptions.' . $key . '`: "' . $from . '" must map to one of the levels ' . implode(', ', $levels->codes());
                 }
             }
@@ -72,9 +79,9 @@ final class LevelMap
             return null;
         }
 
-        $code = $planCode !== null && isset($this->fromPlans[$planCode])
+        $code = $planCode !== null && array_key_exists($planCode, $this->fromPlans)
             ? $this->fromPlans[$planCode]
-            : ($this->fromLevels[$publishedLevel] ?? $publishedLevel);
+            : (array_key_exists($publishedLevel, $this->fromLevels) ? $this->fromLevels[$publishedLevel] : $publishedLevel);
 
         if (!$this->levels->has($code)) {
             throw new UnmappedLevel($publishedLevel, $planCode, $code);

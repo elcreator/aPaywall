@@ -261,7 +261,10 @@ it('maps plans and published levels to site levels, and refuses a code that name
         // An unknown code is never resolved to some level (Levels::resolve() would give the highest).
         ->and(fn () => $map->level('platinum', null))->toThrow(UnmappedLevel::class, 'platinum')
         ->and(LevelMap::problems(['from_plans' => ['x' => 'platinum'], 'from_levels' => 'oops'], $levels))->toHaveCount(2)
-        ->and(LevelMap::problems(['from_plans' => ['x' => 'pro']], $levels))->toBe([]);
+        ->and(LevelMap::problems(['from_plans' => ['x' => 'pro']], $levels))->toBe([])
+        // An all-digit code becomes an integer key in PHP and still maps.
+        ->and(LevelMap::fromConfig(['from_plans' => ['2026' => 'pro']], $levels)->level('team', '2026'))->toBe('pro')
+        ->and(LevelMap::problems(['from_levels' => [2026 => 'pro']], $levels))->toBe([]);
 });
 
 it('checks every member of the membership contract', function () {

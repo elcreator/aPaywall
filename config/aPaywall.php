@@ -121,6 +121,8 @@ return [
      * code; a code that names no level above is refused (the delivery fails until it is mapped).
      */
     'subscriptions' => [
+        // The aFina source of the events taken; others are skipped (their revisions are another sequence).
+        'source' => 'afinasubscriptions',
         // plan code => level code; wins over from_levels.
         'from_plans' => [],
         // published level code => level code.

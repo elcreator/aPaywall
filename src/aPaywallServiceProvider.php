@@ -46,6 +46,7 @@ use Elcreator\aPaywall\Purchases\Rights;
 use Elcreator\aPaywall\Purchases\ShopOrderEvents;
 use Elcreator\aPaywall\Subscriptions\LevelGrants;
 use Elcreator\aPaywall\Subscriptions\LevelMap;
+use Elcreator\aPaywall\Subscriptions\MembershipContract;
 use Elcreator\aPaywall\Support\EvoSite;
 use Elcreator\aPaywall\Support\Site;
 use Elcreator\aPaywall\Support\TvSync;
@@ -130,7 +131,8 @@ class aPaywallServiceProvider extends ServiceProvider
 
         if (!(bool) $app['config']->get('cms.settings.' . self::NAME . '.mcp.enabled', true)
             || !interface_exists('EvolutionCMS\eMCP\Contracts\ToolProvider') || !class_exists($registry)
-            || !class_exists('Elcreator\aFina\Mcp\AfinaTool')) {
+            // Compat, not AfinaTool: loading AfinaTool needs eMCP contracts that Compat::ensure() may still have to alias.
+            || !class_exists('Elcreator\aFina\Mcp\Compat')) {
             return false;
         }
 
@@ -161,7 +163,8 @@ class aPaywallServiceProvider extends ServiceProvider
                     ->register($registry, $app['config']);
                 (new AllowanceSubscriber($environment, (string) ($settings['credits']['allowance'] ?? 'downloads'), static fn () => $app->make(Credits::class)))
                     ->register($registry, $app['config']);
-                (new MembershipSubscriber($environment, static fn () => $app->make(LevelGrants::class), static fn () => $app->make(LevelMap::class)))
+                (new MembershipSubscriber($environment, static fn () => $app->make(LevelGrants::class), static fn () => $app->make(LevelMap::class),
+                    trim((string) ($settings['subscriptions']['source'] ?? '')) ?: MembershipContract::SOURCE))
                     ->register($registry, $app['config']);
             }
         };

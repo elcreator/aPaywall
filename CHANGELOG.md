@@ -38,7 +38,7 @@ All notable changes to this package are recorded here. The format follows
 - Levels from subscriptions: an aFina consumer per environment of `MembershipLevelChanged` v1 gives and takes the
   level in revision order (repeats and late events change nothing, a replay after the end cannot re-grant), with
   `subscriptions.from_plans` and `subscriptions.from_levels` mapping plans and published levels to site levels; an
-  unmapped level fails the delivery.
+  unmapped level fails the delivery. Only the publisher in `subscriptions.source` counts.
 - Level sources per user (`paywall_level_sources`: subscription per environment, manual, later Buy Me a Coffee): a
   level group is joined while any source gives the level and left only when the package added it; changes run under
   the user's levels lock, then the (user, group) locks, with the access revision raised in the same transaction.

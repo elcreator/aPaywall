@@ -17,7 +17,7 @@ use Illuminate\Contracts\Config\Repository as Config;
 /**
  * aFina consumer of `MembershipLevelChanged` (MembershipContract v1) for one environment: the
  * subscription source of the member's level follows the newest revision; older and repeated
- * events change nothing.
+ * events change nothing. Only the configured publisher counts: its revisions are one sequence.
  */
 final class MembershipSubscriber implements EventSubscriberInterface
 {
@@ -31,6 +31,7 @@ final class MembershipSubscriber implements EventSubscriberInterface
         private readonly string $environment,
         private readonly \Closure $grants,
         private readonly \Closure $map,
+        private readonly string $source = MembershipContract::SOURCE,
     ) {
     }
 
@@ -60,6 +61,10 @@ final class MembershipSubscriber implements EventSubscriberInterface
     {
         if ($event->event_type !== MembershipContract::TYPE || $event->source === EntitlementSubscriber::SOURCE) {
             return DeliveryOutcome::succeeded(['skipped' => 'not_handled']);
+        }
+
+        if ($event->source !== $this->source) {
+            return DeliveryOutcome::succeeded(['skipped' => 'other_source']);
         }
 
         if ($event->schema_version !== MembershipContract::VERSION) {

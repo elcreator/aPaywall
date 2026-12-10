@@ -275,11 +275,11 @@ it('refuses an AllowanceGranted without an environment instead of skipping it', 
 });
 
 /** A MembershipLevelChanged event as aFinaSubscriptions' MembershipContract::event() builds it. */
-function pwMembershipEvent(array $payload, int $version = 1): IntegrationEvent
+function pwMembershipEvent(array $payload, int $version = 1, string $source = 'afinasubscriptions'): IntegrationEvent
 {
-    return new IntegrationEvent(IntegrationEvent::newId(), 'MembershipLevelChanged', $version, 'afinasubscriptions', 'member',
-        ($payload['environment'] ?? 'live') . ':' . ($payload['local_user_id'] ?? '0'), null, (string) ($payload['changed_at'] ?? '2026-12-10T10:00:00.000Z'),
-        '2026-12-10T10:00:00.100Z', IntegrationEvent::newId(), null, $payload);
+    return new IntegrationEvent(IntegrationEvent::newId(), 'MembershipLevelChanged', $version, $source, 'member',
+        ($payload['environment'] ?? 'live') . ':' . ($payload['local_user_id'] ?? '0'), null, $at = (string) ($payload['changed_at'] ?? '2026-12-10T10:00:00.000Z'),
+        max($at, '2026-12-10T10:00:00.100Z'), IntegrationEvent::newId(), null, $payload);
 }
 
 it('gives and takes the level of a membership through the installed policy, in revision order (scenarios 5, 8)', function () {
@@ -374,4 +374,13 @@ it('adds credits from an AllowanceGranted shaped as aFinaSubscriptions publishes
         // A second event with another id but the same allowance adds nothing.
         ->and(pwDeliver(pwAllowanceEvent($payload), PW_CREDITS)->receipt)->toBe(['existing' => 1])
         ->and(PwState::$app->make(Credits::class)->balance($user))->toBe(1);
+});
+
+it('takes memberships only from the configured publisher, whose revisions are one sequence', function () {
+    pwAfina(['subscriptions' => ['source' => 'othersubs']]);
+    $user = pwUser();
+
+    expect(pwDeliver(pwMembershipEvent(pwMembership($user, 9, 'pro')), PW_MEMBERSHIP)->receipt)->toBe(['skipped' => 'other_source'])
+        ->and(pwDeliver(pwMembershipEvent(pwMembership($user, 1, 'plus'), source: 'othersubs'), PW_MEMBERSHIP)->receipt['result'])->toBe('applied')
+        ->and(pwGroupsOf($user))->toBe(['Plus readers']);
 });

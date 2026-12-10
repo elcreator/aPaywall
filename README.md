@@ -120,6 +120,8 @@ the aFina envelope with schema 1 and entity `member`. The payload holds `local_u
 `plan_code`, `access_until` and `subscription_id`; no `level` means the subscriptions give none (`ended`,
 `grace_expired`).
 
+- **Publisher.** Only events of the aFina source `subscriptions.source` (default `afinasubscriptions`) count; others
+  are skipped, because each publisher numbers its revisions on its own.
 - **Order.** The payload is the member's state after the change. An event applies only when its `revision` is above
   the stored one: an equal one is a repeat, a lower one arrived late and changes nothing. A gap is not waited for. The
   source row is never deleted, so a replayed `subscribed` after `ended` cannot bring the level back.
