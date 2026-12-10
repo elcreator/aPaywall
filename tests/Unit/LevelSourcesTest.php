@@ -1,0 +1,275 @@
+<?php
+
+use Elcreator\aPaywall\Access\SessionRefresher;
+use Elcreator\aPaywall\Levels\Levels;
+use Elcreator\aPaywall\Paywall;
+use Elcreator\aPaywall\Purchases\MissingGroup;
+use Elcreator\aPaywall\Subscriptions\LevelGrants;
+use Elcreator\aPaywall\Subscriptions\LevelMap;
+use Elcreator\aPaywall\Subscriptions\MembershipChange;
+use Elcreator\aPaywall\Subscriptions\MembershipContract;
+use Elcreator\aPaywall\Subscriptions\UnmappedLevel;
+use Illuminate\Support\Facades\DB;
+
+function pwGrants(): LevelGrants
+{
+    return PwState::$app->make(LevelGrants::class);
+}
+
+/** A MembershipLevelChanged payload as aFinaSubscriptions publishes it. */
+function pwMembership(int $userId, int $revision, ?string $level, array $overrides = []): array
+{
+    return array_filter($overrides + [
+        'local_user_id' => (string) $userId,
+        'environment' => 'live',
+        'level' => $level,
+        'past_due' => false,
+        'reason' => $level === null ? 'ended' : 'subscribed',
+        'revision' => $revision,
+        'changed_at' => '2026-12-10T10:0' . min($revision, 9) . ':00.000Z',
+        'subscription_id' => '0192a4f0-7c1e-7d3a-9b1e-3f5c2a1d4e01',
+    ], static fn ($v) => $v !== null);
+}
+
+/** Applies a payload the way the consumer does, with the published code taken as the site level. */
+function pwApply(int $userId, int $revision, ?string $level, array $overrides = []): string
+{
+    $payload = pwMembership($userId, $revision, $level, $overrides);
+    expect(MembershipContract::errors($payload))->toBe([]);
+    $change = MembershipContract::change($payload);
+
+    return pwGrants()->applySubscription($change, PwState::$app->make(LevelMap::class)->level($change->level, $change->planCode));
+}
+
+function pwLevelOf(int $userId): string
+{
+    $paywall = PwState::$app->make(Paywall::class);
+    $paywall->forget();
+
+    return $paywall->level($userId);
+}
+
+const PW_FIVE = 'five levels';
+
+beforeEach(function () {
+    $this->levels = pwLevelSets()[PW_FIVE][0];
+    pwBoot($this->levels);
+});
+
+it('gives the level of a subscription without a new sign-in and raises the access revision (scenario 4)', function () {
+    $user = pwUser();
+    $session = pwSignedIn($user);
+    $refresher = PwState::$app->make(SessionRefresher::class);
+    $refresher->refresh($session);
+
+    expect(pwApply($user, 1, 'plus'))->toBe(LevelGrants::APPLIED)
+        ->and(pwGroupsOf($user))->toBe(['Plus readers'])
+        ->and(pwGrants()->addedGroups($user))->toBe(['Plus readers'])
+        ->and(pwRevision($user))->toBe(1)
+        ->and(pwLevelOf($user))->toBe('plus')
+        ->and($refresher->refresh($session))->toBeTrue()
+        ->and($session['webDocgroups'])->toBe([pwDocGroupOf('Plus readers')]);
+});
+
+it('works with any level codes', function (array $levels) {
+    pwBoot($levels);
+    $user = pwUser();
+    $top = Levels::fromConfig($levels)->highest();
+
+    expect(pwApply($user, 1, $top->code))->toBe(LevelGrants::APPLIED)
+        ->and(pwGroupsOf($user))->toBe([$top->groups[0]])
+        ->and(pwLevelOf($user))->toBe($top->code)
+        ->and(pwApply($user, 2, null))->toBe(LevelGrants::APPLIED)
+        ->and(pwGroupsOf($user))->toBe([])
+        ->and(pwLevelOf($user))->toBe(Levels::fromConfig($levels)->lowest()->code);
+})->with(pwLevelSets());
+
+it('moves the member between level groups on an upgrade and a downgrade', function () {
+    $user = pwUser();
+    pwApply($user, 1, 'plus');
+
+    expect(pwApply($user, 2, 'pro', ['reason' => 'upgraded']))->toBe(LevelGrants::APPLIED)
+        ->and(pwGroupsOf($user))->toBe(['Pro readers'])
+        ->and(pwApply($user, 3, 'plus', ['reason' => 'downgraded']))->toBe(LevelGrants::APPLIED)
+        ->and(pwGroupsOf($user))->toBe(['Plus readers'])
+        ->and(pwGrants()->addedGroups($user))->toBe(['Plus readers'])
+        ->and(pwRevision($user))->toBe(3);
+});
+
+it('never flips a level back on a late or repeated event', function () {
+    $user = pwUser();
+    pwApply($user, 2, 'pro', ['reason' => 'upgraded']);
+
+    // Revision 1 arrives after 2: older than the state, ignored.
+    expect(pwApply($user, 1, 'plus'))->toBe(LevelGrants::STALE)
+        ->and(pwApply($user, 2, 'pro'))->toBe(LevelGrants::EXISTING)
+        ->and(pwGroupsOf($user))->toBe(['Pro readers']);
+
+    // After the end, a replayed "subscribed" cannot bring the level back: the source row keeps its revision.
+    expect(pwApply($user, 3, null, ['reason' => 'grace_expired']))->toBe(LevelGrants::APPLIED)
+        ->and(pwGroupsOf($user))->toBe([])
+        ->and(pwApply($user, 2, 'pro'))->toBe(LevelGrants::STALE)
+        ->and(pwGroupsOf($user))->toBe([])
+        ->and(DB::table(LevelGrants::SOURCES)->where('user_id', $user)->value('revision'))->toBe(3);
+});
+
+it('applies the newest state without waiting for a missing revision', function () {
+    $user = pwUser();
+
+    expect(pwApply($user, 5, 'team'))->toBe(LevelGrants::APPLIED)
+        ->and(pwGroupsOf($user))->toBe(['Team readers'])
+        ->and(pwApply($user, 4, null))->toBe(LevelGrants::STALE);
+});
+
+it('keeps the subscriptions of each environment apart', function () {
+    $user = pwUser();
+    pwApply($user, 1, 'plus');
+
+    expect(pwApply($user, 1, 'pro', ['environment' => 'test']))->toBe(LevelGrants::APPLIED)
+        ->and(pwGroupsOf($user))->toBe(['Plus readers', 'Pro readers'])
+        ->and(pwApply($user, 2, null, ['environment' => 'test']))->toBe(LevelGrants::APPLIED)
+        ->and(pwGroupsOf($user))->toBe(['Plus readers']);
+});
+
+it('keeps a level that another source still gives', function () {
+    $user = pwUser();
+    pwApply($user, 1, 'pro');
+    pwGrants()->manual($user, 'pro', 'Press pass', 'manager:1');
+
+    expect(pwApply($user, 2, null))->toBe(LevelGrants::APPLIED)
+        ->and(pwGroupsOf($user))->toBe(['Pro readers'])
+        ->and(pwLevelOf($user))->toBe('pro')
+        ->and(pwGrants()->manual($user, null, 'Press pass ended', 'manager:1'))->toBeTrue()
+        ->and(pwGroupsOf($user))->toBe([]);
+});
+
+it('tracks each level apart: ending the higher source leaves the lower level', function () {
+    $user = pwUser();
+    pwGrants()->manual($user, 'plus', 'Comp', 'manager:1');
+    pwApply($user, 1, 'team');
+
+    expect(pwGroupsOf($user))->toBe(['Plus readers', 'Team readers'])
+        ->and(pwLevelOf($user))->toBe('team')
+        ->and(pwApply($user, 2, null))->toBe(LevelGrants::APPLIED)
+        ->and(pwGroupsOf($user))->toBe(['Plus readers'])
+        ->and(pwLevelOf($user))->toBe('plus');
+});
+
+it('leaves a level group an admin gave alone', function () {
+    $user = pwUser('Plus readers');
+
+    expect(pwApply($user, 1, 'plus'))->toBe(LevelGrants::APPLIED)
+        ->and(pwGrants()->addedGroups($user))->toBe([])
+        ->and(pwRevision($user))->toBe(0)
+        ->and(pwApply($user, 2, null))->toBe(LevelGrants::APPLIED)
+        ->and(pwGroupsOf($user))->toBe(['Plus readers']);
+});
+
+it('forgets a membership it added once an admin removed it, and never takes a later one', function () {
+    $user = pwUser();
+    pwApply($user, 1, 'plus');
+    DB::table('member_groups')->where('member', $user)->delete();
+
+    // The source still gives plus: the membership is restored and is the package's again.
+    expect(pwGrants()->sync($user))->toBeTrue()
+        ->and(pwGroupsOf($user))->toBe(['Plus readers']);
+
+    DB::table('member_groups')->where('member', $user)->delete();
+    pwApply($user, 2, null);
+    DB::table('member_groups')->insert(['user_group' => pwGroup('Plus readers'), 'member' => $user]);
+
+    expect(pwGrants()->addedGroups($user))->toBe([])
+        ->and(pwGrants()->sync($user))->toBeFalse()
+        ->and(pwGroupsOf($user))->toBe(['Plus readers']);
+});
+
+it('joins the first group of a level with several, and none when the member has one of them', function () {
+    $user = pwUser();
+    $admin = pwUser('Team admins');
+
+    pwApply($user, 1, 'team');
+    pwApply($admin, 1, 'team');
+
+    expect(pwGroupsOf($user))->toBe(['Team readers'])
+        ->and(pwGroupsOf($admin))->toBe(['Team admins'])
+        ->and(pwGrants()->addedGroups($admin))->toBe([]);
+});
+
+it('stores nothing when the level group is missing, so a redelivery applies it', function () {
+    $user = pwUser();
+    DB::table('membergroup_names')->where('name', 'Pro readers')->update(['name' => 'Renamed']);
+
+    expect(fn () => pwApply($user, 1, 'pro'))->toThrow(MissingGroup::class, 'Pro readers')
+        ->and(DB::table(LevelGrants::SOURCES)->count())->toBe(0)
+        ->and(pwRevision($user))->toBe(0);
+
+    DB::table('membergroup_names')->where('name', 'Renamed')->update(['name' => 'Pro readers']);
+
+    expect(pwApply($user, 1, 'pro'))->toBe(LevelGrants::APPLIED)
+        ->and(pwGroupsOf($user))->toBe(['Pro readers']);
+});
+
+it('records past due with the access end, and clears it on recovery', function () {
+    $user = pwUser();
+    pwApply($user, 1, 'plus');
+    pwApply($user, 2, 'plus', ['past_due' => true, 'reason' => 'past_due', 'access_until' => '2026-12-17T10:00:00.000Z']);
+
+    expect(pwGrants()->pastDue($user))->toMatchArray(['level' => 'plus', 'access_until' => '2026-12-17 10:00:00'])
+        ->and(pwGroupsOf($user))->toBe(['Plus readers']);
+
+    pwApply($user, 3, 'plus', ['reason' => 'recovered']);
+    expect(pwGrants()->pastDue($user))->toBeNull();
+});
+
+it('takes the levels lock first, then the group locks sorted by group id', function () {
+    $user = pwUser();
+    $log = [];
+    DB::listen(function ($query) use (&$log): void {
+        if (str_contains(strtolower($query->sql), 'paywall_locks') && str_starts_with(strtolower($query->sql), 'select')) {
+            $log[] = (string) $query->bindings[0];
+        }
+    });
+
+    pwApply($user, 1, 'pro');
+    $ids = array_map(static fn (string $name): int => pwGroup($name), ['Plus readers', 'Pro readers', 'Team readers', 'Team admins', 'Enterprise readers']);
+    sort($ids);
+
+    expect($log)->toBe(array_merge(['levels:' . $user], array_map(static fn (int $id): string => 'group:' . $user . ':' . $id, $ids)));
+});
+
+it('asks a manual level for a reason and a level above the lowest', function () {
+    $user = pwUser();
+
+    expect(fn () => pwGrants()->manual($user, 'plus', '  ', 'manager:1'))->toThrow(InvalidArgumentException::class, 'reason')
+        ->and(fn () => pwGrants()->manual($user, 'basic', 'Comp', 'manager:1'))->toThrow(InvalidArgumentException::class)
+        ->and(fn () => pwGrants()->manual($user, 'nope', 'Comp', 'manager:1'))->toThrow(InvalidArgumentException::class)
+        ->and(fn () => pwGrants()->manual(0, 'plus', 'Comp', 'manager:1'))->toThrow(InvalidArgumentException::class)
+        ->and(DB::table(LevelGrants::SOURCES)->count())->toBe(0);
+
+    pwGrants()->manual($user, 'plus', 'Press', 'manager:3');
+    expect(pwGrants()->sources($user)[0])->toMatchArray(['source' => 'manual', 'level' => 'plus', 'note' => 'Press', 'actor' => 'manager:3']);
+});
+
+it('maps plans and published levels to site levels, and refuses a code that names none', function () {
+    $levels = PwState::$app->make(Levels::class);
+    $map = LevelMap::fromConfig(['from_plans' => ['team-yearly' => 'enterprise'], 'from_levels' => ['bronze' => 'plus']], $levels);
+
+    expect($map->level('team', 'team-yearly'))->toBe('enterprise')
+        ->and($map->level('team', 'team-monthly'))->toBe('team')
+        ->and($map->level('bronze', null))->toBe('plus')
+        ->and($map->level(null, 'team-yearly'))->toBeNull()
+        // An unknown code is never resolved to some level (Levels::resolve() would give the highest).
+        ->and(fn () => $map->level('platinum', null))->toThrow(UnmappedLevel::class, 'platinum')
+        ->and(LevelMap::problems(['from_plans' => ['x' => 'platinum'], 'from_levels' => 'oops'], $levels))->toHaveCount(2)
+        ->and(LevelMap::problems(['from_plans' => ['x' => 'pro']], $levels))->toBe([]);
+});
+
+it('checks every member of the membership contract', function () {
+    $valid = pwMembership(7, 1, 'plus', ['plan_code' => 'plus-monthly', 'access_until' => '2026-12-17T10:00:00+01:00']);
+
+    expect(MembershipContract::errors($valid))->toBe([])
+        ->and(MembershipContract::change($valid)->accessUntil?->format('H:i'))->toBe('09:00')
+        ->and(array_keys(MembershipContract::errors(['local_user_id' => '0', 'environment' => 'prod', 'level' => 'Top!',
+            'past_due' => 'no', 'reason' => 'x', 'revision' => 0, 'changed_at' => 'yesterday'])))
+        ->toBe(['/local_user_id', '/environment', '/level', '/past_due', '/reason', '/revision', '/changed_at']);
+});

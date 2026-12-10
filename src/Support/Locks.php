@@ -9,7 +9,8 @@ use Illuminate\Database\ConnectionInterface;
  * locking read never meets a missing key (a gap lock would not serialize two first callers).
  *
  * Lock order, everywhere: an order's `paywall_orders` row (grants and revokes), then spend locks
- * sorted by SKU (grants and credit spends), then course group locks sorted by group id.
+ * sorted by SKU (grants and credit spends), then a user's levels lock (level sources), then
+ * (user, group) locks sorted by group id (course and level groups).
  */
 final class Locks
 {
@@ -22,6 +23,11 @@ final class Locks
     public static function group(int $userId, int $groupId): string
     {
         return 'group:' . $userId . ':' . $groupId;
+    }
+
+    public static function levels(int $userId): string
+    {
+        return 'levels:' . $userId;
     }
 
     public static function spend(int $userId, string $sku): string

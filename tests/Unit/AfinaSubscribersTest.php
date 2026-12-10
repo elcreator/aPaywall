@@ -18,12 +18,17 @@ use Elcreator\aFina\Minimisation\Minimiser;
 use Elcreator\aPaywall\Credits\Credits;
 use Elcreator\aPaywall\Integration\Afina\AllowanceSubscriber;
 use Elcreator\aPaywall\Integration\Afina\EntitlementSubscriber;
+use Elcreator\aPaywall\Integration\Afina\MembershipSubscriber;
+use Elcreator\aPaywall\Subscriptions\LevelGrants;
+use Elcreator\aPaywall\Subscriptions\LevelMap;
+use Elcreator\aPaywall\Subscriptions\MembershipContract;
 use Elcreator\aPaywall\Purchases\Entitlements;
 use Elcreator\aPaywall\aPaywallServiceProvider;
 use Illuminate\Support\Facades\DB;
 
 const PW_GRANTS = 'apaywall/live/entitlements.v1';
 const PW_CREDITS = 'apaywall/live/credits.v1';
+const PW_MEMBERSHIP = 'apaywall/live/membership.v1';
 
 beforeEach(function () {
     if (APAYWALL_AFINA_PATH === '') {
@@ -141,7 +146,10 @@ it('subscribes a grants and a credits consumer per configured environment, with 
         ->and($registry->environment('apaywall/test/credits.v1'))->toBe('test')
         ->and($registry->subscriber(PW_GRANTS)->eventTypes())->toBe(['PaymentCaptured', 'PaymentRefunded', 'OrderCreated', 'OrderUpdated'])
         ->and($recipients[PW_GRANTS])->toBe(EntitlementSubscriber::MINIMISATION)
-        ->and(array_keys($recipients))->toHaveCount(4);
+        ->and($registry->subscriber(PW_MEMBERSHIP))->toBeInstanceOf(MembershipSubscriber::class)
+        ->and($registry->environment('apaywall/test/membership.v1'))->toBe('test')
+        ->and($recipients[PW_MEMBERSHIP])->toBe(MembershipContract::MINIMISATION)
+        ->and(array_keys($recipients))->toHaveCount(6);
 });
 
 it('grants on the capture of a paid order, once, and revokes on its refund (scenarios 11 and 14)', function () {
@@ -264,4 +272,106 @@ it('refuses an AllowanceGranted without an environment instead of skipping it', 
         ->and(fn () => pwDeliver(pwAllowanceEvent(pwAllowance($user, ['environment' => 'test', 'quantity' => 0])), PW_CREDITS))->toThrow(PermanentIntegrationException::class, '/quantity')
         ->and(fn () => pwDeliver(pwAllowanceEvent(pwAllowance($user, ['allowance' => 'seats', 'local_user_id' => 'x'])), PW_CREDITS))->toThrow(PermanentIntegrationException::class, '/local_user_id')
         ->and(PwState::$app->make(Credits::class)->balance($user))->toBe(0);
+});
+
+/** A MembershipLevelChanged event as aFinaSubscriptions' MembershipContract::event() builds it. */
+function pwMembershipEvent(array $payload, int $version = 1): IntegrationEvent
+{
+    return new IntegrationEvent(IntegrationEvent::newId(), 'MembershipLevelChanged', $version, 'afinasubscriptions', 'member',
+        ($payload['environment'] ?? 'live') . ':' . ($payload['local_user_id'] ?? '0'), null, (string) ($payload['changed_at'] ?? '2026-12-10T10:00:00.000Z'),
+        '2026-12-10T10:00:00.100Z', IntegrationEvent::newId(), null, $payload);
+}
+
+it('gives and takes the level of a membership through the installed policy, in revision order (scenarios 5, 8)', function () {
+    pwAfina();
+    $user = pwUser();
+
+    expect(pwDeliver(pwMembershipEvent(pwMembership($user, 1, 'plus', ['previous_level' => 'basic', 'plan_code' => 'plus-monthly'])), PW_MEMBERSHIP)->receipt)
+        ->toBe(['result' => 'applied', 'revision' => 1, 'level' => 'plus'])
+        ->and(pwGroupsOf($user))->toBe(['Plus readers'])
+        ->and(pwRevision($user))->toBe(1)
+        // The plan code passed the minimisation policy.
+        ->and(PwState::$app->make(LevelGrants::class)->sources($user)[0]['plan_code'])->toBe('plus-monthly');
+
+    $late = pwMembershipEvent(pwMembership($user, 3, null, ['reason' => 'grace_expired']));
+    expect(pwDeliver($late, PW_MEMBERSHIP)->receipt)->toBe(['result' => 'applied', 'revision' => 3, 'level' => ''])
+        ->and(pwDeliver(pwMembershipEvent(pwMembership($user, 2, 'plus', ['past_due' => true, 'reason' => 'past_due'])), PW_MEMBERSHIP)->receipt)
+        ->toBe(['result' => 'stale', 'revision' => 2, 'level' => 'plus'])
+        ->and(pwDeliver($late, PW_MEMBERSHIP)->receipt['result'])->toBe('existing')
+        ->and(pwGroupsOf($user))->toBe([]);
+});
+
+it('maps plans to levels by configuration', function () {
+    pwAfina(['subscriptions' => ['from_plans' => ['studio-yearly' => 'enterprise'], 'from_levels' => ['studio' => 'team']]]);
+    $user = pwUser();
+    $other = pwUser();
+
+    expect(pwDeliver(pwMembershipEvent(pwMembership($user, 1, 'studio', ['plan_code' => 'studio-yearly'])), PW_MEMBERSHIP)->receipt['level'])->toBe('enterprise')
+        ->and(pwDeliver(pwMembershipEvent(pwMembership($other, 1, 'studio', ['plan_code' => 'studio-monthly'])), PW_MEMBERSHIP)->receipt['level'])->toBe('team')
+        ->and(pwGroupsOf($user))->toBe(['Enterprise readers'])
+        ->and(pwGroupsOf($other))->toBe(['Team readers']);
+});
+
+it('fails an unmapped level until it is mapped, without moving the revision', function () {
+    pwAfina();
+    $user = pwUser();
+    $event = pwMembershipEvent(pwMembership($user, 1, 'platinum'));
+
+    try {
+        pwDeliver($event, PW_MEMBERSHIP);
+        $this->fail('No refusal.');
+    } catch (PermanentIntegrationException $e) {
+        expect($e->getMessage())->toContain('"platinum"')
+            ->and($e->remedy)->toContain('subscriptions.from_levels');
+    }
+
+    expect(DB::table(LevelGrants::SOURCES)->count())->toBe(0);
+
+    PwState::$app['config']->set('cms.settings.aPaywall.subscriptions.from_levels', ['platinum' => 'enterprise']);
+    PwState::$app->forgetInstance(LevelMap::class);
+
+    expect(pwDeliver($event, PW_MEMBERSHIP)->receipt)->toBe(['result' => 'applied', 'revision' => 1, 'level' => 'enterprise']);
+});
+
+it('refuses a membership that breaks the contract instead of skipping it', function () {
+    pwAfina();
+    $user = pwUser();
+    $payload = pwMembership($user, 1, 'plus');
+    unset($payload['revision']);
+
+    expect(fn () => pwDeliver(pwMembershipEvent($payload), PW_MEMBERSHIP))->toThrow(PermanentIntegrationException::class, '/revision must be a positive integer')
+        ->and(fn () => pwDeliver(pwMembershipEvent(pwMembership($user, 1, 'plus'), 2), PW_MEMBERSHIP))->toThrow(PermanentIntegrationException::class, 'schema version 2')
+        ->and(fn () => pwDeliver(pwMembershipEvent(pwMembership($user, 1, 'plus', ['environment' => 'staging'])), PW_MEMBERSHIP))->toThrow(PermanentIntegrationException::class, '/environment')
+        ->and(PwState::$app->make(SubscriptionRegistry::class)->subscriber(PW_MEMBERSHIP)
+            ->handle(pwMembershipEvent(pwMembership($user, 1, 'plus', ['environment' => 'test'])))->receipt)->toBe(['skipped' => 'other_environment'])
+        ->and(pwGroupsOf($user))->toBe([]);
+});
+
+it('fails a membership whose level group is missing, so a redelivery applies it', function () {
+    pwAfina();
+    $user = pwUser();
+    DB::table('membergroup_names')->where('name', 'Pro readers')->delete();
+
+    expect(fn () => pwDeliver(pwMembershipEvent(pwMembership($user, 1, 'pro')), PW_MEMBERSHIP))->toThrow(PermanentIntegrationException::class, 'Pro readers');
+});
+
+it('adds credits from an AllowanceGranted shaped as aFinaSubscriptions publishes it', function () {
+    pwAfina();
+    $user = pwUser();
+    $payload = [
+        'allowance_id' => 'afsub:0192a4f0-7c1e-7d3a-9b1e-3f5c2a1d4e55:downloads',
+        'environment' => 'live',
+        'local_user_id' => (string) $user,
+        'allowance' => 'downloads',
+        'quantity' => 1,
+        'period_start' => gmdate('Y-m-d\TH:i:s', time() - 86400) . '.000Z',
+        'period_end' => gmdate('Y-m-d\TH:i:s', time() + 29 * 86400) . '.000Z',
+        'subscription_id' => '0192a4f0-7c1e-7d3a-9b1e-3f5c2a1d4e01',
+        'plan_ref' => 'plus-monthly',
+    ];
+
+    expect(pwDeliver(pwAllowanceEvent($payload), PW_CREDITS)->receipt)->toBe(['granted' => 1])
+        // A second event with another id but the same allowance adds nothing.
+        ->and(pwDeliver(pwAllowanceEvent($payload), PW_CREDITS)->receipt)->toBe(['existing' => 1])
+        ->and(PwState::$app->make(Credits::class)->balance($user))->toBe(1);
 });

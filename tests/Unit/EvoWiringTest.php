@@ -149,6 +149,17 @@ it('checks the levels against the EVO groups from the command line', function (a
     'invalid' => [[['code' => 'basic', 'rank' => 0], ['code' => 'plus', 'rank' => 0, 'group' => 'Plus readers']], 1, 'rank 0 is used by more than one level'],
 ]);
 
+it('checks that subscription plans and levels map to configured levels', function () {
+    pwBoot(pwLevelSets()['five levels'][0]);
+    PwState::$app->make('config')->set('cms.settings.aPaywall.subscriptions', ['from_plans' => ['studio-yearly' => 'platinum']]);
+    $command = new CheckCommand();
+    $command->setLaravel(PwState::$app);
+    $output = new BufferedOutput();
+
+    expect($command->run(new ArrayInput([]), $output))->toBe(1)
+        ->and($output->fetch())->toContain('`subscriptions.from_plans`: "studio-yearly" must map to one of the levels basic, plus');
+});
+
 it('keeps pages and user saves working before the migration has run', function () {
     $config = pwLevelSets()['two levels'][0];
     pwBoot($config);

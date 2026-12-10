@@ -27,6 +27,7 @@ use Elcreator\aPaywall\Http\CreditController;
 use Elcreator\aPaywall\Http\DownloadController;
 use Elcreator\aPaywall\Integration\Afina\AllowanceSubscriber;
 use Elcreator\aPaywall\Integration\Afina\EntitlementSubscriber;
+use Elcreator\aPaywall\Integration\Afina\MembershipSubscriber;
 use Elcreator\aPaywall\Integration\Afina\OrderLoader;
 use Elcreator\aPaywall\Levels\InvalidLevelConfig;
 use Elcreator\aPaywall\Levels\Levels;
@@ -41,6 +42,8 @@ use Elcreator\aPaywall\Purchases\PurchaseOrders;
 use Elcreator\aPaywall\Purchases\PurchaseReconciler;
 use Elcreator\aPaywall\Purchases\Rights;
 use Elcreator\aPaywall\Purchases\ShopOrderEvents;
+use Elcreator\aPaywall\Subscriptions\LevelGrants;
+use Elcreator\aPaywall\Subscriptions\LevelMap;
 use Elcreator\aPaywall\Support\EvoSite;
 use Elcreator\aPaywall\Support\Site;
 use Elcreator\aPaywall\Support\TvSync;
@@ -131,6 +134,8 @@ class aPaywallServiceProvider extends ServiceProvider
                 (new EntitlementSubscriber($environment, $policy, new OrderLoader($app), static fn () => $app->make(PurchaseReconciler::class)))
                     ->register($registry, $app['config']);
                 (new AllowanceSubscriber($environment, (string) ($settings['credits']['allowance'] ?? 'downloads'), static fn () => $app->make(Credits::class)))
+                    ->register($registry, $app['config']);
+                (new MembershipSubscriber($environment, static fn () => $app->make(LevelGrants::class), static fn () => $app->make(LevelMap::class)))
                     ->register($registry, $app['config']);
             }
         };
@@ -253,6 +258,15 @@ class aPaywallServiceProvider extends ServiceProvider
             $app->make(CourseGroups::class),
             $app->make(Entitlements::class),
             $app->make(Locks::class),
+        ));
+        $app->singleton(LevelMap::class, static fn ($app) => LevelMap::fromConfig((array) ($settings()['subscriptions'] ?? []), $app->make(Levels::class)));
+        $app->singleton(LevelGrants::class, static fn ($app) => new LevelGrants(
+            $db($app),
+            static fn () => $app->make(Levels::class),
+            $app->make(CourseGroups::class),
+            $app->make(CourseMembership::class),
+            $app->make(Locks::class),
+            $app->make(AccessRevision::class),
         ));
         $app->singleton(PurchaseReconciler::class, static fn ($app) => new PurchaseReconciler(
             $db($app),

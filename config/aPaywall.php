@@ -115,6 +115,21 @@ return [
         'allowance' => 'downloads',
     ],
 
+    /*
+     * Levels from a subscriptions package (MembershipLevelChanged, e.g. aFinaSubscriptions), one consumer per
+     * environment in `orders.environments`. A published level without an entry here gives the level of the same
+     * code; a code that names no level above is refused (the delivery fails until it is mapped).
+     */
+    'subscriptions' => [
+        // plan code => level code; wins over from_levels.
+        'from_plans' => [],
+        // published level code => level code.
+        'from_levels' => [],
+        // Where a member whose renewal failed updates the payment method (document id or site path), linked from
+        // [!aPaywallPastDue!]; empty: no link.
+        'billing_page' => env('APAYWALL_BILLING_PAGE', ''),
+    ],
+
     // The right of withdrawal waiver for digital content in a one-off purchase (LB-EU-DIGITAL-WAIVER,
     // LB-SK-DIGITAL-WAIVER in docs/legal-basis.md).
     'withdrawal' => [
