@@ -296,7 +296,7 @@ it('gives and takes the level of a membership through the installed policy, in r
     $late = pwMembershipEvent(pwMembership($user, 3, null, ['reason' => 'grace_expired']));
     expect(pwDeliver($late, PW_MEMBERSHIP)->receipt)->toBe(['result' => 'applied', 'revision' => 3, 'level' => ''])
         ->and(pwDeliver(pwMembershipEvent(pwMembership($user, 2, 'plus', ['past_due' => true, 'reason' => 'past_due'])), PW_MEMBERSHIP)->receipt)
-        ->toBe(['result' => 'stale', 'revision' => 2, 'level' => 'plus'])
+        ->toBe(['result' => 'stale', 'revision' => 2])
         ->and(pwDeliver($late, PW_MEMBERSHIP)->receipt['result'])->toBe('existing')
         ->and(pwGroupsOf($user))->toBe([]);
 });
@@ -331,6 +331,18 @@ it('fails an unmapped level until it is mapped, without moving the revision', fu
     PwState::$app->forgetInstance(LevelMap::class);
 
     expect(pwDeliver($event, PW_MEMBERSHIP)->receipt)->toBe(['result' => 'applied', 'revision' => 1, 'level' => 'enterprise']);
+});
+
+it('discards an obsolete membership whose level is no longer mapped instead of failing it', function () {
+    pwAfina();
+    $user = pwUser();
+    pwDeliver(pwMembershipEvent(pwMembership($user, 2, 'plus')), PW_MEMBERSHIP);
+
+    // The publisher's old level code is gone from the configuration; the state already moved past it.
+    expect(pwDeliver(pwMembershipEvent(pwMembership($user, 1, 'platinum')), PW_MEMBERSHIP)->receipt)->toBe(['result' => 'stale', 'revision' => 1])
+        ->and(pwDeliver(pwMembershipEvent(pwMembership($user, 2, 'platinum')), PW_MEMBERSHIP)->receipt)->toBe(['result' => 'existing', 'revision' => 2])
+        ->and(fn () => pwDeliver(pwMembershipEvent(pwMembership($user, 3, 'platinum')), PW_MEMBERSHIP))->toThrow(PermanentIntegrationException::class, '"platinum"')
+        ->and(pwGroupsOf($user))->toBe(['Plus readers']);
 });
 
 it('refuses a membership that breaks the contract instead of skipping it', function () {

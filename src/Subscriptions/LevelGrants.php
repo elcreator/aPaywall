@@ -80,6 +80,23 @@ final class LevelGrants
     }
 
     /**
+     * EXISTING or STALE when the stored revision already covers the change, else null. Read without
+     * locks: the stored revision only grows, so a change found obsolete stays obsolete.
+     */
+    public function seen(MembershipChange $change): ?string
+    {
+        $stored = $this->db->table(self::SOURCES)
+            ->where('user_id', $change->userId)->where('source', self::SUBSCRIPTION)->where('ref', $change->environment)
+            ->value('revision');
+
+        if ($stored === null || (int) $stored < $change->revision) {
+            return null;
+        }
+
+        return (int) $stored === $change->revision ? self::EXISTING : self::STALE;
+    }
+
+    /**
      * Sets or clears (null) the level of one source that has no revision of its own, e.g. a manual one.
      *
      * @param array<string, scalar|null> $fields reason, note, actor

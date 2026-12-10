@@ -90,6 +90,11 @@ final class MembershipSubscriber implements EventSubscriberInterface
 
         $change = MembershipContract::change($payload);
 
+        // An obsolete delivery is discarded before its level must resolve: that code may be unmapped by now.
+        if (($seen = ($this->grants)()->seen($change)) !== null) {
+            return DeliveryOutcome::succeeded(['result' => $seen, 'revision' => $change->revision]);
+        }
+
         try {
             $level = ($this->map)()->level($change->level, $change->planCode);
             $result = ($this->grants)()->applySubscription($change, $level);

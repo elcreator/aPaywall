@@ -123,8 +123,9 @@ the aFina envelope with schema 1 and entity `member`. The payload holds `local_u
 - **Publisher.** Only events of the aFina source `subscriptions.source` (default `afinasubscriptions`) count; others
   are skipped, because each publisher numbers its revisions on its own.
 - **Order.** The payload is the member's state after the change. An event applies only when its `revision` is above
-  the stored one: an equal one is a repeat, a lower one arrived late and changes nothing. A gap is not waited for. The
-  source row is never deleted, so a replayed `subscribed` after `ended` cannot bring the level back.
+  the stored one: an equal one is a repeat, a lower one arrived late and changes nothing, even when its level is no
+  longer mapped. A gap is not waited for. The source row is never deleted, so a replayed `subscribed` after `ended`
+  cannot bring the level back.
 - **Mapping.** `subscriptions.from_plans` maps a plan code to a level and wins; `subscriptions.from_levels` maps a
   published level. A published level without an entry gives the level of the same code. A code that names no level
   fails the delivery (`apaywall:check` reports such entries); map it and redeliver. So does a level whose groups do
