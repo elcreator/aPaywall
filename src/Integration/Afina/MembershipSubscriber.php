@@ -99,6 +99,11 @@ final class MembershipSubscriber implements EventSubscriberInterface
             $level = ($this->map)()->level($change->level);
             $result = ($this->grants)()->applySubscription($change, $level);
         } catch (UnmappedLevel $e) {
+            // A newer revision may have been applied since the check above; then this one is stale, not unmapped.
+            if (($seen = ($this->grants)()->seen($change)) !== null) {
+                return DeliveryOutcome::succeeded(['result' => $seen, 'revision' => $change->revision]);
+            }
+
             throw new PermanentIntegrationException($e->getMessage(), 'Map it in aPaywall\'s subscriptions.from_levels, then redeliver.');
         } catch (MissingGroup $e) {
             throw new PermanentIntegrationException($e->getMessage(), 'Create the level group in EVO (php artisan apaywall:check lists them), then redeliver.');

@@ -345,6 +345,22 @@ it('discards an obsolete membership whose level is no longer mapped instead of f
         ->and(pwGroupsOf($user))->toBe(['Plus readers']);
 });
 
+it('reports a stale revision, not an unmapped level, when a newer one lands between the checks', function () {
+    pwAfina();
+    $user = pwUser();
+    $grants = PwState::$app->make(LevelGrants::class);
+    $map = PwState::$app->make(LevelMap::class);
+    // The map lookup of the older event runs after the newer revision was applied by a concurrent delivery.
+    $subscriber = new MembershipSubscriber('live', fn () => $grants, function () use ($grants, $map, $user) {
+        $grants->applySubscription(MembershipContract::change(pwMembership($user, 2, 'plus')), 'plus');
+
+        return $map;
+    });
+
+    expect($subscriber->handle(pwMembershipEvent(pwMembership($user, 1, 'platinum')))->receipt)->toBe(['result' => 'stale', 'revision' => 1])
+        ->and($grants->sources($user)[0]['revision'])->toBe(2);
+});
+
 it('refuses a membership that breaks the contract instead of skipping it', function () {
     pwAfina();
     $user = pwUser();
