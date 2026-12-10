@@ -259,7 +259,8 @@ it('takes the levels lock first, then the group locks sorted by group id', funct
     $ids = array_map(static fn (string $name): int => pwGroup($name), ['Plus readers', 'Pro readers', 'Team readers', 'Team admins', 'Enterprise readers']);
     sort($ids);
 
-    expect($log)->toBe(array_merge(['levels:' . $user], array_map(static fn (int $id): string => 'group:' . $user . ':' . $id, $ids)));
+    // CourseMembership::lock() takes the levels lock again (a no-op in the same transaction) before the group locks.
+    expect($log)->toBe(array_merge(['levels:' . $user, 'levels:' . $user], array_map(static fn (int $id): string => 'group:' . $user . ':' . $id, $ids)));
 });
 
 it('asks a manual level for a reason and a level above the lowest', function () {
@@ -358,7 +359,7 @@ it('gives, shows and takes a manual level from the command line, with a reason',
         ->and($output->fetch())->toContain('is at level basic');
 });
 
-it('keeps a retired level group that a purchase still needs, and drops only the level ownership', function () {
+it('keeps a retired level group that a purchase still needs, and leaves it once the purchase is refunded', function () {
     $user = pwUser();
     $levels = pwLevelSets()[PW_FIVE][0];
     pwShop($levels, ['products' => ['COURSE-X' => ['label' => 'Course X', 'group' => 'Course X readers']]]);
@@ -376,8 +377,13 @@ it('keeps a retired level group that a purchase still needs, and drops only the 
     PwState::$app->make(PurchaseReconciler::class)->apply(pwOrder($user, ['COURSE-X']));
     pwGrants()->sync($user);
 
-    expect(pwGroupsOf($user))->toContain('Pro readers')
-        ->and(pwGrants()->addedGroups($user))->not->toContain('Pro readers');
+    expect(pwGroupsOf($user))->toBe(['Premium readers', 'Pro readers']);
+
+    // The level's ownership stays with the membership: the refund leaves a group no holder needs.
+    PwState::$app->make(PurchaseReconciler::class)->refunded('scommerce', '501', 'live');
+
+    expect(pwGroupsOf($user))->toBe(['Premium readers'])
+        ->and(pwGrants()->addedGroups($user))->toBe(['Premium readers']);
 });
 
 it('does not treat a membership in a deleted and recreated group as the level\'s', function () {
@@ -396,3 +402,121 @@ it('does not treat a membership in a deleted and recreated group as the level\'s
         ->and(pwGroupsOf($user))->toBe(['Plus readers'])
         ->and(pwGrants()->addedGroups($user))->toBe([]);
 });
+
+/**
+ * COURSE-P gives "Pro readers", then the pro level is reconfigured to that group. The purchase
+ * services keep the catalog resolved before, as rights granted under the old configuration do.
+ */
+function pwSharedGroupShop(): void
+{
+    $levels = pwLevelSets()[PW_FIVE][0];
+    $before = $levels;
+    $before[2]['group'] = 'Pro old';
+    pwShop($before, ['products' => ['COURSE-P' => ['label' => 'Course P', 'group' => 'Pro readers']]]);
+    PwState::$app->make(Catalog::class);
+
+    PwState::$app['config']->set('cms.settings.aPaywall.levels', $levels);
+    foreach ([Levels::class, LevelGrants::class, LevelMap::class] as $abstract) {
+        PwState::$app->forgetInstance($abstract);
+    }
+}
+
+function pwBuyShared(int $userId, string $orderId = '501'): void
+{
+    PwState::$app->make(PurchaseReconciler::class)->apply(pwOrder($userId, ['COURSE-P'], id: $orderId));
+}
+
+function pwRefundShared(string $orderId = '501'): void
+{
+    PwState::$app->make(PurchaseReconciler::class)->refunded('scommerce', $orderId, 'live');
+}
+
+it('keeps a shared group while a purchase or a level holds it, whichever came first', function (array $steps) {
+    pwSharedGroupShop();
+    $user = pwUser();
+    $revision = 0;
+    $do = [
+        'buy' => static fn () => pwBuyShared($user),
+        'refund' => static fn () => pwRefundShared(),
+        'level' => static function () use ($user, &$revision): void { pwApply($user, ++$revision, 'pro'); },
+        'end' => static function () use ($user, &$revision): void { pwApply($user, ++$revision, null); },
+    ];
+
+    foreach ($steps as $i => $step) {
+        $do[$step]();
+        $last = $i === count($steps) - 1;
+        expect(pwGroupsOf($user))->toBe($last ? [] : ['Pro readers']);
+    }
+
+    expect(pwGrants()->addedGroups($user))->toBe([])
+        ->and(DB::table('paywall_entitlements')->where('user_id', $user)->where('group_added', true)->exists())->toBeFalse();
+})->with([
+    'purchase, level, refund, end' => [['buy', 'level', 'refund', 'end']],
+    'purchase, level, end, refund' => [['buy', 'level', 'end', 'refund']],
+    'level, purchase, end, refund' => [['level', 'buy', 'end', 'refund']],
+    'level, purchase, refund, end' => [['level', 'buy', 'refund', 'end']],
+]);
+
+it('never removes a shared group an admin gave, whatever the package grants and revokes', function (array $steps) {
+    pwSharedGroupShop();
+    $user = pwUser('Pro readers');
+    $revision = 0;
+
+    foreach ($steps as $step) {
+        match ($step) {
+            'buy' => pwBuyShared($user),
+            'refund' => pwRefundShared(),
+            'level' => pwApply($user, ++$revision, 'pro'),
+            'end' => pwApply($user, ++$revision, null),
+        };
+        expect(pwGroupsOf($user))->toBe(['Pro readers']);
+    }
+
+    expect(pwGrants()->addedGroups($user))->toBe([]);
+})->with([
+    'purchase, level, refund, end' => [['buy', 'level', 'refund', 'end']],
+    'level, purchase, end, refund' => [['level', 'buy', 'end', 'refund']],
+]);
+
+it('forgets a shared membership an admin removed, and keeps the one the admin gives back', function () {
+    pwSharedGroupShop();
+    $user = pwUser();
+    pwBuyShared($user);
+    pwApply($user, 1, 'pro');
+    DB::table('member_groups')->where('member', $user)->delete();
+    pwRefundShared();
+    pwApply($user, 2, null);
+    DB::table('member_groups')->insert(['user_group' => pwGroup('Pro readers'), 'member' => $user]);
+
+    expect(pwGrants()->sync($user))->toBeFalse()
+        ->and(pwGroupsOf($user))->toBe(['Pro readers']);
+});
+
+it('keeps a course group bought earlier and later made a level group while the level holds it (review W03d)', function (bool $syncFirst) {
+    $levels = pwLevelSets()[PW_FIVE][0];
+    pwShop($levels, ['products' => ['COURSE-X' => ['label' => 'Course X', 'group' => 'Course X readers']]]);
+    $user = pwUser();
+    PwState::$app->make(PurchaseReconciler::class)->apply(pwOrder($user, ['COURSE-X']));
+
+    // The course moves to a group of its own; its earlier right still names the old group.
+    pwCourseGroup('Course X new');
+    $levels[2]['group'] = 'Course X readers';
+    PwState::$app['config']->set('cms.settings.aPaywall.levels', $levels);
+    PwState::$app['config']->set('cms.settings.aPaywall.products', ['COURSE-X' => ['label' => 'Course X', 'group' => 'Course X new']]);
+    foreach ([Levels::class, LevelGrants::class, LevelMap::class, Catalog::class, PurchaseReconciler::class] as $abstract) {
+        PwState::$app->forgetInstance($abstract);
+    }
+
+    pwApply($user, 1, 'pro');
+    if ($syncFirst) {
+        pwGrants()->sync($user);
+    }
+    pwRefundShared();
+
+    expect(pwGroupsOf($user))->toBe(['Course X readers'])
+        ->and(pwLevelOf($user))->toBe('pro');
+
+    pwApply($user, 2, null);
+
+    expect(pwGroupsOf($user))->toBe([]);
+})->with(['without a level sync' => false, 'after a level sync' => true]);

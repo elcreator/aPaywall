@@ -3,10 +3,10 @@
 namespace Elcreator\aPaywall\Subscriptions;
 
 use Elcreator\aPaywall\Access\AccessRevision;
+use Elcreator\aPaywall\Access\GroupHolders;
 use Elcreator\aPaywall\Levels\Levels;
 use Elcreator\aPaywall\Purchases\CourseGroups;
 use Elcreator\aPaywall\Purchases\CourseMembership;
-use Elcreator\aPaywall\Purchases\Entitlements;
 use Elcreator\aPaywall\Purchases\MissingGroup;
 use Elcreator\aPaywall\Support\Locks;
 use Illuminate\Database\ConnectionInterface;
@@ -14,9 +14,9 @@ use Illuminate\Database\ConnectionInterface;
 /**
  * Levels from sources: a subscription per environment, a manual assignment, later a Buy Me a Coffee
  * membership. Each source keeps one row per user with the level it gives (or none). The user is in
- * a group of every level some source gives; a level group no source gives any more is left only
- * when the package added that membership, so one an admin gave in the manager stays. The same goes
- * for an added group the level configuration no longer names.
+ * a group of every level some source gives. A level group no source gives any more, or an added
+ * group the level configuration no longer names, is left by the GroupHolders rule: only when the
+ * package owns the membership and no purchase right needs it, so one an admin gave stays.
  *
  * A level joins the first of its groups that exists in EVO; a member already in any group of the
  * level keeps it. Every change runs in one transaction: the user's `levels:<id>` lock, then the
@@ -42,7 +42,7 @@ final class LevelGrants
         private readonly CourseMembership $membership,
         private readonly Locks $locks,
         private readonly AccessRevision $revisions,
-        private readonly Entitlements $entitlements,
+        private readonly GroupHolders $holders,
     ) {
     }
 
@@ -210,47 +210,35 @@ final class LevelGrants
                 continue;
             }
 
-            $member = [];
-            foreach ($groups as $group) {
-                $member[$group] = $this->groups->isMember($userId, $group);
-            }
-
             if (isset($needed[$level->code])) {
-                if (!in_array(true, $member, true)) {
+                $member = array_values(array_filter($groups, fn (string $g): bool => $this->groups->isMember($userId, $g)));
+
+                if ($member === []) {
                     $this->groups->join($userId, $groups[0]);
-                    $this->db->table(self::GROUPS)->insertOrIgnore([
-                        'user_id' => $userId, 'group_name' => $groups[0], 'group_id' => (int) $this->groups->id($groups[0]), 'added_at' => date('Y-m-d H:i:s'),
-                    ]);
-                    $member[$groups[0]] = true;
-                    $added[$groups[0]] = true;
+                    $this->holders->claim($userId, $groups[0]);
                     $changed = true;
+                }
+
+                // The level records its share of a membership the package owns (a purchase added it), never of an admin's.
+                foreach ($member as $group) {
+                    if ($this->holders->owned($userId, $group)) {
+                        $this->holders->claim($userId, $group);
+                    }
                 }
             } else {
                 foreach ($groups as $group) {
-                    if ($member[$group] && isset($added[$group])) {
-                        $left = $this->release($userId, $group);
-                        $member[$group] = !$left;
-                        $changed = $changed || $left;
-                    }
-                }
-            }
-
-            // A membership the package added and that is gone (or now kept by a purchase) is no longer the level's: one an admin gives later stays.
-            foreach ($groups as $group) {
-                if (isset($added[$group]) && (!$member[$group] || !isset($needed[$level->code]))) {
-                    $this->db->table(self::GROUPS)->where('user_id', $userId)->where('group_name', $group)->delete();
-                    unset($added[$group]);
+                    $changed = $this->holders->release($userId, $group) || $changed;
                 }
             }
         }
 
-        // A group the package added that no level names any more (renamed or removed) is left.
+        // A group the package added that no level names any more (renamed or removed) is left unless a purchase needs it.
         foreach (array_diff(array_map('strval', array_keys($added)), $levels->groupNames()) as $group) {
-            if (isset($existing[$group]) && $this->groups->isMember($userId, $group)) {
-                $changed = $this->release($userId, $group) || $changed;
+            if (isset($existing[$group])) {
+                $changed = $this->holders->release($userId, $group) || $changed;
+            } else {
+                $this->db->table(self::GROUPS)->where('user_id', $userId)->where('group_name', $group)->delete();
             }
-
-            $this->db->table(self::GROUPS)->where('user_id', $userId)->where('group_name', $group)->delete();
         }
 
         if ($changed) {
@@ -281,25 +269,6 @@ final class LevelGrants
         }
 
         return $owned;
-    }
-
-    /**
-     * Leaves a group the package added for a level, unless an active purchase right still needs it:
-     * then the membership stays and the right owns it from now on.
-     *
-     * @return bool whether the membership was removed
-     */
-    private function release(int $userId, string $group): bool
-    {
-        if ($this->entitlements->groupHeld($userId, $group)) {
-            $this->entitlements->claimGroup($userId, $group);
-
-            return false;
-        }
-
-        $this->groups->leave($userId, $group);
-
-        return true;
     }
 
     private function levels(): Levels

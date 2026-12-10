@@ -4,6 +4,7 @@ namespace Elcreator\aPaywall;
 
 use Composer\InstalledVersions;
 use Elcreator\aPaywall\Access\AccessRevision;
+use Elcreator\aPaywall\Access\GroupHolders;
 use Elcreator\aPaywall\Access\MembershipRepository;
 use Elcreator\aPaywall\Access\RequiredLevels;
 use Elcreator\aPaywall\Access\SessionRefresher;
@@ -287,6 +288,13 @@ class aPaywallServiceProvider extends ServiceProvider
             $app->make(CourseGroups::class),
             $app->make(Entitlements::class),
             $app->make(Locks::class),
+            $app->make(GroupHolders::class),
+        ));
+        $app->singleton(GroupHolders::class, static fn ($app) => new GroupHolders(
+            $db($app),
+            $app->make(CourseGroups::class),
+            $app->make(Entitlements::class),
+            static fn () => $app->make(Levels::class),
         ));
         $app->singleton(LevelMap::class, static fn ($app) => LevelMap::fromConfig((array) ($settings()['subscriptions'] ?? []), $app->make(Levels::class)));
         $app->singleton(LevelGrants::class, static fn ($app) => new LevelGrants(
@@ -296,7 +304,7 @@ class aPaywallServiceProvider extends ServiceProvider
             $app->make(CourseMembership::class),
             $app->make(Locks::class),
             $app->make(AccessRevision::class),
-            $app->make(Entitlements::class),
+            $app->make(GroupHolders::class),
         ));
         $app->singleton(PastDueBanner::class, static fn ($app) => new PastDueBanner(
             $app->make(LevelGrants::class),

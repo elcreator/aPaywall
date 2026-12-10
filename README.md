@@ -107,9 +107,11 @@ level's label.
 
 A level has sources, one row each per user in `paywall_level_sources`: a subscription per environment, a manual
 level, later a Buy Me a Coffee membership. The user is in a group of every level some source gives, the first of the
-level's groups that exists in EVO; a member already in any group of the level keeps it. A level group no source gives
-any more is left only when aPaywall added that membership (`paywall_level_groups`), so a membership an admin gave in
-the manager stays. Groups are written row by row (`\UserManager::setGroups()` replaces every group of a user), under
+level's groups that exists in EVO; a member already in any group of the level keeps it. One rule covers every group
+membership aPaywall manages, level and course groups alike: it stays while any holder needs it (an active purchase
+right or a level some source gives), and is left only when aPaywall added it (`paywall_level_groups` or a right's
+`group_added`), so a membership an admin gave in the manager stays. A course group later made a level group keeps
+the membership through a refund while the level needs it. Groups are written row by row (`\UserManager::setGroups()` replaces every group of a user), under
 the user's `levels` lock and then the (user, group) locks sorted by group id, and the access revision is raised in the
 same transaction: the member's next request has the new level without a new sign-in.
 
@@ -165,7 +167,8 @@ List the products by SKU (the shop line's SKU or product SKU, any case) under `p
   for another directory, `downloads.disk` for a Laravel filesystem disk (e.g. S3). For any other store, such as an
   aMount mount, bind your own `Elcreator\aPaywall\Downloads\FileStore`.
 - `group` is the EVO user group a buyer joins, e.g. the group that reads one course's lessons. It must not be a level
-  group: a refund removes the membership (only one the package added, and only when no other right still needs it).
+  group: a refund removes the membership (only one the package added, and only when no other right and no level still
+  needs it).
 - `credit` lets a download credit buy the product. `level` lets readers at that level or above download it without
   buying, for as long as they have the level.
 

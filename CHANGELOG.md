@@ -41,8 +41,9 @@ All notable changes to this package are recorded here. The format follows
   are not mapped (a plan switch within a level publishes no event): `apaywall:check` refuses
   `subscriptions.from_plans`. Only the publisher in `subscriptions.source` counts.
 - Level sources per user (`paywall_level_sources`: subscription per environment, manual, later Buy Me a Coffee): a
-  level group is joined while any source gives the level and left only when the package added it; changes run under
-  the user's levels lock, then the (user, group) locks, with the access revision raised in the same transaction.
+  level group is joined while any source gives the level. One ownership rule for level and course groups: a membership
+  stays while an active purchase right or a level needs it and is left only when the package added it; changes run
+  under the user's levels lock, then the (user, group) locks, with the access revision raised in the same transaction.
 - `apaywall:level` shows a user's level and sources, gives or takes a manual level with a reason, and re-syncs the
   level groups; `apaywall:check` also checks the subscription mapping.
 - Snippet `aPaywallPastDue`: a notice for a member kept only by the grace window, with the access end and a link to

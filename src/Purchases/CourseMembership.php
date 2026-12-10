@@ -2,13 +2,15 @@
 
 namespace Elcreator\aPaywall\Purchases;
 
+use Elcreator\aPaywall\Access\GroupHolders;
 use Elcreator\aPaywall\Support\Locks;
 
 /**
  * Course group memberships derived from rights: a user is in a course group while an active right
- * of a configured environment needs it. Every check and change runs under the (user, group) lock
- * and reads with locking reads, so concurrent grants, revokes and spends see each other's
- * committed rows. The package removes only a membership it added (a row's `group_added`).
+ * of a configured environment needs it. Every check and change runs under the user's levels lock
+ * and the (user, group) lock and reads with locking reads, so concurrent grants, revokes, spends and
+ * level changes see each other's committed rows. Removal follows GroupHolders: only a membership
+ * the package owns, and only once no right and no level needs it.
  */
 final class CourseMembership
 {
@@ -16,12 +18,13 @@ final class CourseMembership
         private readonly CourseGroups $groups,
         private readonly Entitlements $entitlements,
         private readonly Locks $locks,
+        private readonly GroupHolders $holders,
     ) {
     }
 
     /**
-     * Takes the (user, group) locks, sorted by group id. Call inside a transaction, after any order
-     * or spend lock.
+     * Takes the user's levels lock, then the (user, group) locks sorted by group id. Call inside a
+     * transaction, after any order or spend lock.
      *
      * @param list<string> $groupNames
      * @param bool $requireAll false: a group that no longer exists is left out (no membership to change)
@@ -45,6 +48,8 @@ final class CourseMembership
         }
 
         asort($ids);
+        // A removal reads the level sources too (GroupHolders): their writers hold this lock.
+        $this->locks->take(Locks::levels($userId));
 
         foreach ($ids as $id) {
             $this->locks->take(Locks::group($userId, $id));
@@ -54,7 +59,8 @@ final class CourseMembership
     }
 
     /**
-     * Brings the membership in line with the user's active rights. Call under lock().
+     * Brings the membership in line with the user's active rights; a membership a level still needs
+     * stays. Call under lock().
      *
      * @return bool whether the membership changed (the caller raises the access revision)
      * @throws MissingGroup when the group does not exist
@@ -70,17 +76,18 @@ final class CourseMembership
 
         if ($needed && !$member) {
             $this->groups->join($userId, $groupName);
-            $this->entitlements->claimGroup($userId, $groupName);
+            $this->holders->claim($userId, $groupName);
 
             return true;
         }
 
-        if (!$needed && $member && $this->entitlements->groupAdded($userId, $groupName)) {
-            $this->groups->leave($userId, $groupName);
-            // The membership is gone: one the user gets back elsewhere (an admin) is not the package's.
-            $this->entitlements->releaseGroup($userId, $groupName);
+        if (!$needed) {
+            return $this->holders->release($userId, $groupName);
+        }
 
-            return true;
+        // Already a member: the right records its share of a membership the package owns, never of an admin's.
+        if ($this->holders->owned($userId, $groupName)) {
+            $this->holders->claim($userId, $groupName);
         }
 
         return false;
