@@ -123,9 +123,8 @@ return [
     'subscriptions' => [
         // The aFina source of the events taken; others are skipped (their revisions are another sequence).
         'source' => 'afinasubscriptions',
-        // plan code => level code; wins over from_levels.
-        'from_plans' => [],
-        // published level code => level code.
+        // published level code => level code. Plans are not mapped: a plan switch within a level publishes no
+        // event, so a plan mapping would go stale (apaywall:check refuses from_plans).
         'from_levels' => [],
         // Where a member whose renewal failed updates the payment method (document id or site path), linked from
         // [!aPaywallPastDue!]; empty: no link.

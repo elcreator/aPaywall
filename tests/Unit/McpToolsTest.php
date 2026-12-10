@@ -113,7 +113,7 @@ it('refuses a paywall.level call without a valid or known user', function () {
 });
 
 it('answers paywall.health with problems, members per level and sources', function () {
-    PwState::$app['config']->set('cms.settings.aPaywall.subscriptions.from_plans', ['studio-yearly' => 'platinum']);
+    PwState::$app['config']->set('cms.settings.aPaywall.subscriptions.from_levels', ['studio-yearly' => 'platinum']);
     DB::table('membergroup_names')->where('name', 'Enterprise readers')->delete();
     $a = pwUser();
     $b = pwUser('Team readers');

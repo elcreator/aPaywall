@@ -38,7 +38,7 @@ function pwApply(int $userId, int $revision, ?string $level, array $overrides = 
     expect(MembershipContract::errors($payload))->toBe([]);
     $change = MembershipContract::change($payload);
 
-    return pwGrants()->applySubscription($change, PwState::$app->make(LevelMap::class)->level($change->level, $change->planCode));
+    return pwGrants()->applySubscription($change, PwState::$app->make(LevelMap::class)->level($change->level));
 }
 
 function pwLevelOf(int $userId): string
@@ -273,20 +273,22 @@ it('asks a manual level for a reason and a level above the lowest', function () 
     expect(pwGrants()->sources($user)[0])->toMatchArray(['source' => 'manual', 'level' => 'plus', 'note' => 'Press', 'actor' => 'manager:3']);
 });
 
-it('maps plans and published levels to site levels, and refuses a code that names none', function () {
+it('maps published levels to site levels, never plans, and refuses a code that names none', function () {
     $levels = PwState::$app->make(Levels::class);
     $map = LevelMap::fromConfig(['from_plans' => ['team-yearly' => 'enterprise'], 'from_levels' => ['bronze' => 'plus']], $levels);
 
-    expect($map->level('team', 'team-yearly'))->toBe('enterprise')
-        ->and($map->level('team', 'team-monthly'))->toBe('team')
-        ->and($map->level('bronze', null))->toBe('plus')
-        ->and($map->level(null, 'team-yearly'))->toBeNull()
+    // A plan change within a level publishes no event, so a plan mapping would go stale: plans are not mapped.
+    expect($map->level('team'))->toBe('team')
+        ->and($map->level('bronze'))->toBe('plus')
+        ->and($map->level(null))->toBeNull()
         // An unknown code is never resolved to some level (Levels::resolve() would give the highest).
-        ->and(fn () => $map->level('platinum', null))->toThrow(UnmappedLevel::class, 'platinum')
-        ->and(LevelMap::problems(['from_plans' => ['x' => 'platinum'], 'from_levels' => 'oops'], $levels))->toHaveCount(2)
-        ->and(LevelMap::problems(['from_plans' => ['x' => 'pro']], $levels))->toBe([])
+        ->and(fn () => $map->level('platinum'))->toThrow(UnmappedLevel::class, 'platinum')
+        ->and(LevelMap::problems(['from_levels' => ['x' => 'platinum']], $levels))->toHaveCount(1)
+        ->and(LevelMap::problems(['from_levels' => 'oops'], $levels))->toHaveCount(1)
+        ->and(implode("\n", LevelMap::problems(['from_plans' => ['x' => 'pro']], $levels)))->toContain('`subscriptions.from_plans` is not supported')
+        ->and(LevelMap::problems(['from_plans' => []], $levels))->toBe([])
         // An all-digit code becomes an integer key in PHP and still maps.
-        ->and(LevelMap::fromConfig(['from_plans' => ['2026' => 'pro']], $levels)->level('team', '2026'))->toBe('pro')
+        ->and(LevelMap::fromConfig(['from_levels' => ['2026' => 'pro']], $levels)->level('2026'))->toBe('pro')
         ->and(LevelMap::problems(['from_levels' => [2026 => 'pro']], $levels))->toBe([]);
 });
 

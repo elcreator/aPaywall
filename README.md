@@ -126,10 +126,11 @@ the aFina envelope with schema 1 and entity `member`. The payload holds `local_u
   the stored one: an equal one is a repeat, a lower one arrived late and changes nothing, even when its level is no
   longer mapped. A gap is not waited for. The source row is never deleted, so a replayed `subscribed` after `ended`
   cannot bring the level back.
-- **Mapping.** `subscriptions.from_plans` maps a plan code to a level and wins; `subscriptions.from_levels` maps a
-  published level. A published level without an entry gives the level of the same code. A code that names no level
-  fails the delivery (`apaywall:check` reports such entries); map it and redeliver. So does a level whose groups do
-  not exist in EVO.
+- **Mapping.** `subscriptions.from_levels` maps a published level to a site level. A published level without an
+  entry gives the level of the same code. A code that names no level fails the delivery (`apaywall:check` reports
+  such entries); map it and redeliver. So does a level whose groups do not exist in EVO. Plans are not mapped: an
+  event is published only when the level or `past_due` changes, not when a member switches plans within a level, so
+  a plan mapping would go stale; `apaywall:check` refuses `subscriptions.from_plans` and the consumer ignores it.
 - **Past due.** The level stays while the grace window keeps it; `past_due` and `access_until` are stored with the
   source for `[!aPaywallPastDue!]`.
 

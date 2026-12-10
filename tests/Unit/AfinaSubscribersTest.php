@@ -301,14 +301,14 @@ it('gives and takes the level of a membership through the installed policy, in r
         ->and(pwGroupsOf($user))->toBe([]);
 });
 
-it('maps plans to levels by configuration', function () {
+it('maps published levels by configuration and never by plan', function () {
     pwAfina(['subscriptions' => ['from_plans' => ['studio-yearly' => 'enterprise'], 'from_levels' => ['studio' => 'team']]]);
     $user = pwUser();
     $other = pwUser();
 
-    expect(pwDeliver(pwMembershipEvent(pwMembership($user, 1, 'studio', ['plan_code' => 'studio-yearly'])), PW_MEMBERSHIP)->receipt['level'])->toBe('enterprise')
+    expect(pwDeliver(pwMembershipEvent(pwMembership($user, 1, 'studio', ['plan_code' => 'studio-yearly'])), PW_MEMBERSHIP)->receipt['level'])->toBe('team')
         ->and(pwDeliver(pwMembershipEvent(pwMembership($other, 1, 'studio', ['plan_code' => 'studio-monthly'])), PW_MEMBERSHIP)->receipt['level'])->toBe('team')
-        ->and(pwGroupsOf($user))->toBe(['Enterprise readers'])
+        ->and(pwGroupsOf($user))->toBe(['Team readers'])
         ->and(pwGroupsOf($other))->toBe(['Team readers']);
 });
 

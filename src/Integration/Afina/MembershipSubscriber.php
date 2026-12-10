@@ -96,10 +96,10 @@ final class MembershipSubscriber implements EventSubscriberInterface
         }
 
         try {
-            $level = ($this->map)()->level($change->level, $change->planCode);
+            $level = ($this->map)()->level($change->level);
             $result = ($this->grants)()->applySubscription($change, $level);
         } catch (UnmappedLevel $e) {
-            throw new PermanentIntegrationException($e->getMessage(), 'Map it in aPaywall\'s subscriptions.from_levels or subscriptions.from_plans, then redeliver.');
+            throw new PermanentIntegrationException($e->getMessage(), 'Map it in aPaywall\'s subscriptions.from_levels, then redeliver.');
         } catch (MissingGroup $e) {
             throw new PermanentIntegrationException($e->getMessage(), 'Create the level group in EVO (php artisan apaywall:check lists them), then redeliver.');
         }
