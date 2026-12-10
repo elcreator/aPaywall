@@ -4,6 +4,7 @@ namespace Elcreator\aPaywall;
 
 use Composer\InstalledVersions;
 use Elcreator\aPaywall\Access\AccessRevision;
+use Elcreator\aPaywall\Access\GroupHolders;
 use Elcreator\aPaywall\Access\MembershipRepository;
 use Elcreator\aPaywall\Access\RequiredLevels;
 use Elcreator\aPaywall\Access\SessionRefresher;
@@ -11,8 +12,10 @@ use Elcreator\aPaywall\Ads\AdSlots;
 use Elcreator\aPaywall\Cache\CachePolicy;
 use Elcreator\aPaywall\Console\BumpCommand;
 use Elcreator\aPaywall\Console\CheckCommand;
+use Elcreator\aPaywall\Console\LevelCommand;
 use Elcreator\aPaywall\Console\TvCommand;
 use Elcreator\aPaywall\Content\ContentGate;
+use Elcreator\aPaywall\Content\PastDueBanner;
 use Elcreator\aPaywall\Content\RefusedPage;
 use Elcreator\aPaywall\Content\Upsell;
 use Elcreator\aPaywall\Credits\Credits;
@@ -27,6 +30,7 @@ use Elcreator\aPaywall\Http\CreditController;
 use Elcreator\aPaywall\Http\DownloadController;
 use Elcreator\aPaywall\Integration\Afina\AllowanceSubscriber;
 use Elcreator\aPaywall\Integration\Afina\EntitlementSubscriber;
+use Elcreator\aPaywall\Integration\Afina\MembershipSubscriber;
 use Elcreator\aPaywall\Integration\Afina\OrderLoader;
 use Elcreator\aPaywall\Levels\InvalidLevelConfig;
 use Elcreator\aPaywall\Levels\Levels;
@@ -41,6 +45,9 @@ use Elcreator\aPaywall\Purchases\PurchaseOrders;
 use Elcreator\aPaywall\Purchases\PurchaseReconciler;
 use Elcreator\aPaywall\Purchases\Rights;
 use Elcreator\aPaywall\Purchases\ShopOrderEvents;
+use Elcreator\aPaywall\Subscriptions\LevelGrants;
+use Elcreator\aPaywall\Subscriptions\LevelMap;
+use Elcreator\aPaywall\Subscriptions\MembershipContract;
 use Elcreator\aPaywall\Support\EvoSite;
 use Elcreator\aPaywall\Support\Site;
 use Elcreator\aPaywall\Support\TvSync;
@@ -63,7 +70,8 @@ use Illuminate\Contracts\Events\Dispatcher;
  * - `aPaywallLock`     a lock mark for a document in a listing (`&id`);
  * - `aPaywallLevel`    the reader's level code, or its label with `&field=`label``;
  * - `aPaywallDownloads` the reader's downloads (`&order`, `&credit=1`);
- * - `aPaywallWithdrawal` the right of withdrawal waiver checkbox for the checkout form.
+ * - `aPaywallWithdrawal` the right of withdrawal waiver checkbox for the checkout form;
+ * - `aPaywallPastDue`  a notice for a member whose renewal failed, kept by the grace window.
  *
  * One-off products: an aFina consumer per environment grants them for paid orders (when aFina is
  * installed), sCommerce checkout hooks ask for the waiver, and two routes serve downloads and
@@ -92,7 +100,7 @@ class aPaywallServiceProvider extends ServiceProvider
 
         self::bind($this->app);
 
-        $this->commands([CheckCommand::class, TvCommand::class, BumpCommand::class]);
+        $this->commands([CheckCommand::class, TvCommand::class, BumpCommand::class, LevelCommand::class]);
 
         self::subscribe($this->app);
     }
@@ -109,6 +117,30 @@ class aPaywallServiceProvider extends ServiceProvider
         if ($this->app->bound('router')) {
             $this->loadRoutesFrom(dirname(__DIR__) . '/routes/web.php');
         }
+
+        self::registerMcpTools($this->app);
+    }
+
+    /**
+     * Offers the read-only `paywall.*` tools to AI agents when eMCP (evolution-cms/emcp) is installed,
+     * on aFina's shared admin and MCP layer (manager identity, permissions, error results). Without
+     * either nothing under Mcp is loaded.
+     */
+    public static function registerMcpTools(Container $app): bool
+    {
+        $registry = 'EvolutionCMS\eMCP\Services\ToolRegistry';
+
+        if (!(bool) $app['config']->get('cms.settings.' . self::NAME . '.mcp.enabled', true)
+            || !interface_exists('EvolutionCMS\eMCP\Contracts\ToolProvider') || !class_exists($registry)
+            // Compat, not AfinaTool: loading AfinaTool needs eMCP contracts that Compat::ensure() may still have to alias.
+            || !class_exists('Elcreator\aFina\Mcp\Compat')) {
+            return false;
+        }
+
+        \Elcreator\aFina\Mcp\Compat::ensure();
+        $app->make($registry)->register(new Mcp\ToolProvider());
+
+        return true;
     }
 
     /**
@@ -131,6 +163,9 @@ class aPaywallServiceProvider extends ServiceProvider
                 (new EntitlementSubscriber($environment, $policy, new OrderLoader($app), static fn () => $app->make(PurchaseReconciler::class)))
                     ->register($registry, $app['config']);
                 (new AllowanceSubscriber($environment, (string) ($settings['credits']['allowance'] ?? 'downloads'), static fn () => $app->make(Credits::class)))
+                    ->register($registry, $app['config']);
+                (new MembershipSubscriber($environment, static fn () => $app->make(LevelGrants::class), static fn () => $app->make(LevelMap::class),
+                    trim((string) ($settings['subscriptions']['source'] ?? '')) ?: MembershipContract::SOURCE))
                     ->register($registry, $app['config']);
             }
         };
@@ -253,6 +288,30 @@ class aPaywallServiceProvider extends ServiceProvider
             $app->make(CourseGroups::class),
             $app->make(Entitlements::class),
             $app->make(Locks::class),
+            $app->make(GroupHolders::class),
+        ));
+        $app->singleton(GroupHolders::class, static fn ($app) => new GroupHolders(
+            $db($app),
+            $app->make(CourseGroups::class),
+            $app->make(Entitlements::class),
+            static fn () => $app->make(Levels::class),
+        ));
+        $app->singleton(LevelMap::class, static fn ($app) => LevelMap::fromConfig((array) ($settings()['subscriptions'] ?? []), $app->make(Levels::class)));
+        $app->singleton(LevelGrants::class, static fn ($app) => new LevelGrants(
+            $db($app),
+            static fn () => $app->make(Levels::class),
+            $app->make(CourseGroups::class),
+            $app->make(CourseMembership::class),
+            $app->make(Locks::class),
+            $app->make(AccessRevision::class),
+            $app->make(GroupHolders::class),
+        ));
+        $app->singleton(PastDueBanner::class, static fn ($app) => new PastDueBanner(
+            $app->make(LevelGrants::class),
+            $app->make(Levels::class),
+            $app->make(Site::class),
+            $app->make(CachePolicy::class),
+            trim((string) ($settings()['subscriptions']['billing_page'] ?? '')),
         ));
         $app->singleton(PurchaseReconciler::class, static fn ($app) => new PurchaseReconciler(
             $db($app),
@@ -388,6 +447,7 @@ class aPaywallServiceProvider extends ServiceProvider
             }),
             'aPaywallDownloads' => $guard(static fn (array $p): string => $app->make(DownloadsBlock::class)->render($p)),
             'aPaywallWithdrawal' => $guard(static fn (array $p): string => $app->make(WaiverField::class)->render($p)),
+            'aPaywallPastDue' => $guard(static fn (array $p): string => $app->make(PastDueBanner::class)->render()),
         ];
     }
 

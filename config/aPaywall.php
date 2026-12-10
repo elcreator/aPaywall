@@ -115,6 +115,30 @@ return [
         'allowance' => 'downloads',
     ],
 
+    /*
+     * Levels from a subscriptions package (MembershipLevelChanged, e.g. aFinaSubscriptions), one consumer per
+     * environment in `orders.environments`. A published level without an entry here gives the level of the same
+     * code; a code that names no level above is refused (the delivery fails until it is mapped).
+     */
+    'subscriptions' => [
+        // The aFina source of the events taken; others are skipped (their revisions are another sequence).
+        'source' => 'afinasubscriptions',
+        // published level code => level code. Plans are not mapped: a plan switch within a level publishes no
+        // event, so a plan mapping would go stale (apaywall:check refuses from_plans).
+        'from_levels' => [],
+        // Where a member whose renewal failed updates the payment method (document id or site path), linked from
+        // [!aPaywallPastDue!]; empty: no link.
+        'billing_page' => env('APAYWALL_BILLING_PAGE', ''),
+    ],
+
+    // Read-only tools for AI agents (paywall.level, paywall.health) when eMCP and aFina are installed; they need
+    // aFina's afina_view permission.
+    'mcp' => [
+        'enabled' => true,
+        // The eMCP server the tools join.
+        'server' => 'content',
+    ],
+
     // The right of withdrawal waiver for digital content in a one-off purchase (LB-EU-DIGITAL-WAIVER,
     // LB-SK-DIGITAL-WAIVER in docs/legal-basis.md).
     'withdrawal' => [

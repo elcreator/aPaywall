@@ -32,7 +32,7 @@ it('registers the snippets and answers with the reader level', function (array $
     $snippets = aPaywallServiceProvider::snippets(PwState::$app);
     $levels = Levels::fromConfig($config);
 
-    expect(array_keys($snippets))->toBe(['aPaywallContent', 'aPaywallUpsell', 'aPaywallAds', 'aPaywallLock', 'aPaywallLevel', 'aPaywallDownloads', 'aPaywallWithdrawal'])
+    expect(array_keys($snippets))->toBe(['aPaywallContent', 'aPaywallUpsell', 'aPaywallAds', 'aPaywallLock', 'aPaywallLevel', 'aPaywallDownloads', 'aPaywallWithdrawal', 'aPaywallPastDue'])
         ->and($snippets['aPaywallLevel']([]))->toBe($levels->lowest()->code)
         ->and($snippets['aPaywallLevel'](['field' => 'label']))->toBe($levels->lowest()->label)
         ->and($snippets['aPaywallAds'](['slot' => 'top']))->toContain('data-ad-slot="top"')

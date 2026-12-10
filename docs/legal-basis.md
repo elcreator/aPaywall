@@ -12,7 +12,8 @@ These are the package's own policy, not law, and are not listed here: which shop
 (`orders.paid_statuses`, `orders.revoke_statuses`, `orders.revoke_payment_statuses`), whether a chargeback revokes
 (`orders.revoke_on_chargeback`, `orders.dispute_payment_statuses`), that a revoke is final, that a refund leaves
 products got with a credit untouched, that a guest cannot buy digital content, the download link lifetime
-(`downloads.link_minutes`), credit lapse at `period_end`, and which members each minimisation allowlist keeps. What
+(`downloads.link_minutes`), credit lapse at `period_end`, how level sources combine and are ordered by revision,
+the subscription level mapping (`subscriptions.*`), and which members each minimisation allowlist keeps. What
 the waiver record stores (time, `withdrawal.text_version`, period, SKUs) is the package's way to evidence the consent
 and acknowledgement below; no provision prescribes those fields.
 
@@ -132,9 +133,11 @@ and acknowledgement below; no provision prescribes those fields.
 - **Version relied on:** the text published in OJ L 119, 4.5.2016; corrigenda not checked.
 - **Checked:** 2026-12-08.
 - **Sources:** https://eur-lex.europa.eu/eli/reg/2016/679/oj
-- **Used in:** `Integration\Afina\EntitlementSubscriber::MINIMISATION` and `Credits\AllowanceContract::MINIMISATION`,
-  the allowlists the aFina consumers install so that amounts, provider data, contacts and order lines never reach
-  aPaywall. The principle is the law; which members each list keeps is the package's choice.
+- **Used in:** `Integration\Afina\EntitlementSubscriber::MINIMISATION`, `Credits\AllowanceContract::MINIMISATION` and
+  `Subscriptions\MembershipContract::MINIMISATION`, the allowlists the aFina consumers install so that amounts, provider
+  data, contacts and order lines never reach aPaywall; `Mcp\Operations`, whose tools name a user by id and show the
+  e-mail only masked. The principle is the law; which members each list keeps and how the e-mail is masked is the
+  package's choice.
 
 ## Owner questions
 

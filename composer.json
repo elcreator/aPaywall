@@ -16,7 +16,9 @@
   },
   "suggest": {
     "elcreator/alattex": "Latte templates: {paywall()->level()} works there as in Blade",
-    "elcreator/afina": "Grants one-off products for paid shop orders and download credits from AllowanceGranted",
+    "elcreator/afina": "Grants one-off products for paid shop orders, download credits from AllowanceGranted and levels from MembershipLevelChanged",
+    "elcreator/afinasubscriptions": "Subscriptions whose membership events give the levels",
+    "evolution-cms/emcp": "Read-only paywall.level and paywall.health tools for AI agents (with aFina)",
     "seiger/scommerce": "The shop whose orders sell the products and whose checkout asks for the withdrawal waiver"
   },
   "autoload": {

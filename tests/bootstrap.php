@@ -50,6 +50,12 @@ final class PaywallTestCore
 
     public static int $webUser = 0;
 
+    /** The manager eMCP runs a tool call as, and that manager's permissions. */
+    public static int $manager = 0;
+
+    /** @var list<string> */
+    public static array $permissions = [];
+
     /** @var array<string, string> */
     public static array $chunks = [];
 
@@ -102,6 +108,8 @@ final class PaywallTestCore
         $core->documentContent = '';
         self::$config = [];
         self::$webUser = 0;
+        self::$manager = 0;
+        self::$permissions = [];
         self::$chunks = [];
         self::$events = [];
         self::$snippets = [];
@@ -114,7 +122,16 @@ final class PaywallTestCore
 
     public function getLoginUserID($context = '')
     {
+        if ($context === 'mgr') {
+            return self::$manager > 0 ? self::$manager : false;
+        }
+
         return $context === 'web' && self::$webUser > 0 ? self::$webUser : false;
+    }
+
+    public function hasPermission($permission, $context = '')
+    {
+        return $context === 'mgr' && self::$manager > 0 && in_array($permission, self::$permissions, true);
     }
 
     public function getChunk($name)

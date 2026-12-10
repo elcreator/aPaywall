@@ -7,11 +7,12 @@ use Elcreator\aPaywall\Levels\InvalidLevelConfig;
 use Elcreator\aPaywall\Levels\Levels;
 use Elcreator\aPaywall\Purchases\Catalog;
 use Elcreator\aPaywall\Purchases\InvalidProductConfig;
+use Elcreator\aPaywall\Subscriptions\LevelMap;
 use Elcreator\aPaywall\Support\Text;
 use Elcreator\aPaywall\aPaywallServiceProvider;
 use Illuminate\Console\Command;
 
-/** Validates the `levels` and `products` configuration, including that every group exists in EVO. */
+/** Validates the `levels`, `products` and `subscriptions` configuration, including that every group exists in EVO. */
 final class CheckCommand extends Command
 {
     protected $signature = 'apaywall:check';
@@ -27,6 +28,7 @@ final class CheckCommand extends Command
             $levels = Levels::fromConfig($settings['levels'] ?? null);
             $groups = $members->allGroupNames();
             $problems = $levels->missingGroups($groups);
+            array_push($problems, ...LevelMap::problems((array) ($settings['subscriptions'] ?? []), $levels));
 
             try {
                 $products = Catalog::fromConfig($settings['products'] ?? null, $levels);

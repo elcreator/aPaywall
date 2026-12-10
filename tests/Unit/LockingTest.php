@@ -55,17 +55,17 @@ it('takes the order lock first, then the course group locks sorted by group id',
     $log = pwLockLog();
 
     pwLockReconciler()->apply(pwOrder($buyer, ['COURSE-Y', 'COURSE-X'], id: '901'));
-    expect($log->getArrayCopy())->toBe(['order:901', "spend:{$buyer}:COURSE-X", "spend:{$buyer}:COURSE-Y", ...$sorted]);
+    expect($log->getArrayCopy())->toBe(['order:901', "spend:{$buyer}:COURSE-X", "spend:{$buyer}:COURSE-Y", "levels:{$buyer}", ...$sorted]);
 
     $log->exchangeArray([]);
     pwLockReconciler()->refunded('scommerce', '901', 'live');
-    expect($log->getArrayCopy())->toBe(['order:901', ...$sorted]);
+    expect($log->getArrayCopy())->toBe(['order:901', "levels:{$buyer}", ...$sorted]);
 
-    // A spend has no order: its own lock first, then the group lock.
+    // A spend has no order: its own lock first, then the levels and group locks.
     pwCredits($buyer, 1);
     $log->exchangeArray([]);
     expect(PwState::$app->make(Credits::class)->spend($buyer, 'COURSE-Y'))->toBe(Credits::SPENT)
-        ->and($log->getArrayCopy())->toBe(["spend:{$buyer}:COURSE-Y", "group:{$buyer}:{$y}"]);
+        ->and($log->getArrayCopy())->toBe(["spend:{$buyer}:COURSE-Y", "levels:{$buyer}", "group:{$buyer}:{$y}"]);
 });
 
 it('removes a course membership when two orders granting it are revoked in interleaved transactions', function () {

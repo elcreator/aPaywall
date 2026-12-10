@@ -22,6 +22,16 @@ return [
     'bumped' => 'aPaywall: access revision of user :id raised; their next request reloads their groups.',
     'bumped_all' => 'aPaywall: site-wide access revision raised; every reader\'s next request reloads their groups.',
     'check_products' => 'aPaywall: :count products.',
+    'level_shown' => 'aPaywall: user :id is at level :level. Sources:',
+    'level_given' => 'aPaywall: level :level given to user :id by hand.',
+    'level_revoked' => 'aPaywall: the manual level of user :id taken back.',
+    'level_synced' => 'aPaywall: level groups of user :id brought in line with their sources.',
+    'level_group_missing' => 'aPaywall: EVO user group ":group" of a level the user holds does not exist; create it and sync again.',
+    'level_user_missing' => 'aPaywall: there is no web user :id.',
+    'level_reason_required' => 'aPaywall: give the reason with --reason.',
+
+    'past_due_banner' => 'Your last payment did not go through. Your :level access continues for now.',
+    'past_due_action' => 'Update payment method',
 
     'downloads_empty' => 'You have no downloads yet.',
     'downloads_pending' => 'Your downloads appear here once the payment is confirmed.',
