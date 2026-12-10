@@ -9,6 +9,7 @@ use Elcreator\aPaywall\Purchases\CourseGroups;
 use Elcreator\aPaywall\Purchases\CourseMembership;
 use Elcreator\aPaywall\Purchases\MissingGroup;
 use Elcreator\aPaywall\Support\Locks;
+use Elcreator\aPaywall\Support\Text;
 use Illuminate\Database\ConnectionInterface;
 
 /**
@@ -131,6 +132,10 @@ final class LevelGrants
 
         if ($reason === '') {
             throw new \InvalidArgumentException('A manual level needs a reason.');
+        }
+
+        if ($userId > 0 && !$this->db->table('users')->where('id', $userId)->exists()) {
+            throw new \InvalidArgumentException(Text::get('level_user_missing', ['id' => $userId]));
         }
 
         return $this->assign($userId, self::MANUAL, '', $level, [

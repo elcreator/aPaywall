@@ -26,10 +26,10 @@ return [
     'level_given' => 'aPaywall: level :level given to user :id by hand.',
     'level_revoked' => 'aPaywall: the manual level of user :id taken back.',
     'level_synced' => 'aPaywall: level groups of user :id brought in line with their sources.',
+    'level_user_missing' => 'aPaywall: there is no web user :id.',
     'level_reason_required' => 'aPaywall: give the reason with --reason.',
 
-    'past_due_banner' => 'Your last payment did not go through. Your :level access continues until :date.',
-    'past_due_banner_open' => 'Your last payment did not go through. Your :level access continues for now.',
+    'past_due_banner' => 'Your last payment did not go through. Your :level access continues for now.',
     'past_due_action' => 'Update payment method',
 
     'downloads_empty' => 'You have no downloads yet.',

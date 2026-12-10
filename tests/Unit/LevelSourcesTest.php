@@ -318,7 +318,7 @@ it('shows a past due member a notice with the access end, uncached only (scenari
     pwApply($user, 2, 'plus', ['past_due' => true, 'reason' => 'past_due', 'access_until' => '2026-12-17T10:00:00.000Z']);
     $html = $banner->render();
 
-    expect($html)->toContain('Your Plus access continues until 2026-12-17.')
+    expect($html)->toContain('Your Plus access continues for now.')->not->toContain('2026-12-17')
         ->toContain('href="/account/billing"')->toContain('Update payment method')
         ->and(PwState::$headers)->toContain('Vary: Cookie');
 
@@ -357,6 +357,23 @@ it('gives, shows and takes a manual level from the command line, with a reason',
         ->and(pwGroupsOf($user))->toBe([])
         ->and($run(['user' => (string) $user, '--sync' => true]))->toBe(0)
         ->and($output->fetch())->toContain('is at level basic');
+});
+
+it('refuses a manual level for a web user that does not exist, before writing anything', function () {
+    $ghost = pwUser() + 1000;
+    $source = fn () => DB::table(LevelGrants::SOURCES)->where('user_id', $ghost)->count();
+
+    expect(fn () => pwGrants()->manual($ghost, 'pro', 'Comp', 'cli'))->toThrow(InvalidArgumentException::class, 'there is no web user ' . $ghost)
+        ->and(fn () => pwGrants()->manual($ghost, null, 'Ended', 'cli'))->toThrow(InvalidArgumentException::class)
+        ->and($source())->toBe(0);
+
+    $command = new Elcreator\aPaywall\Console\LevelCommand();
+    $command->setLaravel(PwState::$app);
+    $output = new Symfony\Component\Console\Output\BufferedOutput();
+
+    expect($command->run(new Symfony\Component\Console\Input\ArrayInput(['user' => (string) $ghost, 'level' => 'pro', '--reason' => 'Comp']), $output))->toBe(1)
+        ->and($output->fetch())->toContain('there is no web user')
+        ->and($source())->toBe(0);
 });
 
 it('keeps a retired level group that a purchase still needs, and leaves it once the purchase is refunded', function () {
