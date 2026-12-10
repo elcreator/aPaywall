@@ -216,12 +216,16 @@ final class LevelGrants
                 if ($member === []) {
                     $this->groups->join($userId, $groups[0]);
                     $this->holders->claim($userId, $groups[0]);
+                    $member = [$groups[0]];
                     $changed = true;
                 }
 
-                // The level records its share of a membership the package owns (a purchase added it), never of an admin's.
-                foreach ($member as $group) {
-                    if ($this->holders->owned($userId, $group)) {
+                foreach ($groups as $group) {
+                    if (!in_array($group, $member, true)) {
+                        // Gone (an admin removed it): its ownership ends, so a membership given back later is the admin's.
+                        $this->holders->release($userId, $group);
+                    } elseif ($this->holders->owned($userId, $group)) {
+                        // The level records its share of a membership the package owns (a purchase added it), never of an admin's.
                         $this->holders->claim($userId, $group);
                     }
                 }

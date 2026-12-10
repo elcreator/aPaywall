@@ -520,3 +520,45 @@ it('keeps a course group bought earlier and later made a level group while the l
 
     expect(pwGroupsOf($user))->toBe([]);
 })->with(['without a level sync' => false, 'after a level sync' => true]);
+
+it('forgets a level group an admin removed while the level is kept by another of its groups', function () {
+    $user = pwUser();
+    pwApply($user, 1, 'team');
+    DB::table('member_groups')->where('member', $user)->delete();
+    DB::table('member_groups')->insert(['user_group' => pwGroup('Team admins'), 'member' => $user]);
+
+    expect(pwGrants()->sync($user))->toBeFalse()
+        ->and(pwGrants()->addedGroups($user))->toBe([]);
+
+    DB::table('member_groups')->insert(['user_group' => pwGroup('Team readers'), 'member' => $user]);
+    pwApply($user, 2, null);
+
+    expect(pwGroupsOf($user))->toBe(['Team admins', 'Team readers'])
+        ->and(pwGrants()->addedGroups($user))->toBe([]);
+});
+
+it('keeps a bought group a held level was moved to, refunded before any level sync', function () {
+    $levels = pwLevelSets()[PW_FIVE][0];
+    pwShop($levels, ['products' => ['COURSE-X' => ['label' => 'Course X', 'group' => 'Course X readers']]]);
+    $user = pwUser();
+    pwApply($user, 1, 'pro');
+    PwState::$app->make(PurchaseReconciler::class)->apply(pwOrder($user, ['COURSE-X']));
+
+    // The pro level moves to the course's group, which moves to a new one; no level sync runs before the refund.
+    pwCourseGroup('Course X new');
+    $levels[2]['group'] = 'Course X readers';
+    PwState::$app['config']->set('cms.settings.aPaywall.levels', $levels);
+    PwState::$app['config']->set('cms.settings.aPaywall.products', ['COURSE-X' => ['label' => 'Course X', 'group' => 'Course X new']]);
+    foreach ([Levels::class, LevelGrants::class, LevelMap::class, Catalog::class, PurchaseReconciler::class] as $abstract) {
+        PwState::$app->forgetInstance($abstract);
+    }
+
+    pwRefundShared();
+
+    expect(pwGroupsOf($user))->toBe(['Course X readers', 'Pro readers']);
+
+    pwApply($user, 2, null);
+
+    expect(pwGroupsOf($user))->toBe([])
+        ->and(pwGrants()->addedGroups($user))->toBe([]);
+});
