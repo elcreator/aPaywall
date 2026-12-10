@@ -72,7 +72,7 @@ Always call them uncached, so a cached page never carries one reader's variant t
 | `` [!aPaywallLock? &id=`[+id+]`!] `` | a lock mark for a listing row the reader cannot open |
 | `[!aPaywallLevel!]` | the reader's level code (`` &field=`label` `` for its label) |
 | `[!aPaywallDownloads!]` | the reader's downloads with fresh links. `` &order=`<id>` `` (thank-you page): only what that order granted; `` &credit=`1` ``: the credit balance and a "Get with credit" button per product |
-| `[!aPaywallPastDue!]` | a notice for a member whose renewal failed and whose level is kept by the grace window, with the access end and a link to `subscriptions.billing_page` |
+| `[!aPaywallPastDue!]` | a notice for a member whose renewal failed and whose level is kept by the grace window, with a link to `subscriptions.billing_page` |
 | `[!aPaywallWithdrawal!]` | the right of withdrawal waiver checkbox for the checkout form, only when the order will hold a product. In a quick-order form, `` &product=`<id>` `` (and `&option`) names the product; the request's `productId` works too |
 
 In Blade and Latte (aLatteX), `paywall()` returns the service. Examples: `{paywall()->level()}`,
@@ -133,7 +133,7 @@ the aFina envelope with schema 1 and entity `member`. The payload holds `local_u
   such entries); map it and redeliver. So does a level whose groups do not exist in EVO. Plans are not mapped: an
   event is published only when the level or `past_due` changes, not when a member switches plans within a level, so
   a plan mapping would go stale; `apaywall:check` refuses `subscriptions.from_plans` and the consumer ignores it.
-- **Past due.** The level stays while the grace window keeps it; `past_due` and `access_until` are stored with the
+- **Past due.** The level stays while the grace window keeps it; `past_due` and `access_until` are stored (informational, it may be stale) with the
   source for `[!aPaywallPastDue!]`.
 
 **By hand.** `php artisan apaywall:level <id>` shows a user's level and sources; `apaywall:level <id> <level>
