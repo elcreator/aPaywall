@@ -35,6 +35,9 @@ final class LevelGrants
     public const EXISTING = 'existing';
     public const STALE = 'stale';
 
+    /** @var list<string> */
+    private array $missing = [];
+
     /** @param Levels|\Closure(): Levels $levels */
     public function __construct(
         private readonly ConnectionInterface $db,
@@ -76,7 +79,7 @@ final class LevelGrants
                 'plan_code' => (string) $change->planCode,
                 'changed_at' => $change->changedAt->format('Y-m-d H:i:s'),
             ]);
-            $this->syncLocked($change->userId);
+            $this->syncLocked($change->userId, $level);
 
             return self::APPLIED;
         });
@@ -121,7 +124,7 @@ final class LevelGrants
             $this->locks->take(Locks::levels($userId));
             $this->write($userId, $source, $ref, ['level' => $level, 'past_due' => false, 'access_until' => null] + array_intersect_key($fields, array_flip(['reason', 'note', 'actor'])));
 
-            return $this->syncLocked($userId);
+            return $this->syncLocked($userId, $level);
         });
     }
 
@@ -153,6 +156,17 @@ final class LevelGrants
 
             return $this->syncLocked($userId);
         });
+    }
+
+    /**
+     * First groups of levels still held whose groups are all missing in EVO, skipped by the last sync
+     * (the health check lists them too): another source's broken group never blocks a revocation.
+     *
+     * @return list<string>
+     */
+    public function missingGroups(): array
+    {
+        return $this->missing;
     }
 
     /** @return list<array<string, mixed>> the user's sources, those giving a level first */
@@ -193,9 +207,14 @@ final class LevelGrants
         }
     }
 
-    /** Call under the user's levels lock, inside the transaction. */
-    private function syncLocked(int $userId): bool
+    /**
+     * Call under the user's levels lock, inside the transaction.
+     *
+     * @param ?string $require the level just written: only its missing group fails the change
+     */
+    private function syncLocked(int $userId, ?string $require = null): bool
     {
+        $this->missing = [];
         $levels = $this->levels();
         $added = $this->ownedGroups($userId);
         // Groups the package added that the configuration no longer names are locked in the same sorted pass.
@@ -209,7 +228,11 @@ final class LevelGrants
 
             if ($groups === []) {
                 if (isset($needed[$level->code]) && $level->groups !== []) {
-                    throw new MissingGroup($level->groups[0]);
+                    if ($level->code === $require) {
+                        throw new MissingGroup($level->groups[0]);
+                    }
+
+                    $this->missing[] = $level->groups[0];
                 }
 
                 continue;

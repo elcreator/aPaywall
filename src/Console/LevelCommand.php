@@ -30,6 +30,10 @@ final class LevelCommand extends Command
             if ($this->option('sync')) {
                 $grants->sync($user);
                 $this->info(Text::get('level_synced', ['id' => $user]));
+
+                foreach ($grants->missingGroups() as $group) {
+                    $this->warn(Text::get('level_group_missing', ['group' => $group]));
+                }
             } elseif ($level !== null || $this->option('revoke')) {
                 if ($reason === '') {
                     $this->error(Text::get('level_reason_required'));

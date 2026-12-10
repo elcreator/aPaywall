@@ -26,6 +26,7 @@ return [
     'level_given' => 'aPaywall: level :level given to user :id by hand.',
     'level_revoked' => 'aPaywall: the manual level of user :id taken back.',
     'level_synced' => 'aPaywall: level groups of user :id brought in line with their sources.',
+    'level_group_missing' => 'aPaywall: EVO user group ":group" of a level the user holds does not exist; create it and sync again.',
     'level_user_missing' => 'aPaywall: there is no web user :id.',
     'level_reason_required' => 'aPaywall: give the reason with --reason.',
 

@@ -579,3 +579,16 @@ it('keeps a bought group a held level was moved to, refunded before any level sy
     expect(pwGroupsOf($user))->toBe([])
         ->and(pwGrants()->addedGroups($user))->toBe([]);
 });
+
+it('ends a level whose source ended while another held level has lost its group, and reports that group (review W03f)', function () {
+    $user = pwUser();
+    pwGrants()->manual($user, 'plus', 'Comp', 'manager:1');
+    pwApply($user, 1, 'pro');
+    DB::table('membergroup_names')->where('name', 'Plus readers')->delete();
+
+    expect(pwApply($user, 2, null))->toBe(LevelGrants::APPLIED)
+        ->and(pwGroupsOf($user))->not->toContain('Pro readers')
+        ->and(pwGrants()->missingGroups())->toBe(['Plus readers'])
+        ->and(pwGrants()->sync($user))->toBeFalse()
+        ->and(pwGrants()->missingGroups())->toBe(['Plus readers']);
+});
