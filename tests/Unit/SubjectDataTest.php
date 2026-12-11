@@ -339,3 +339,39 @@ it('applies an erased held revocation to a grant that arrives after the erasure'
         ->and($credits->revokeOrHold(new CreditRevocation('held:inv_1:downloads', $user, 'live', 1, 1, 1))['result'])->toBe(Credits::EXISTING)
         ->and(DB::table(Credits::TABLE)->where('allowance_id', 'held:inv_1:downloads')->value('quantity'))->toBe(2);
 });
+
+it('takes the levels lock for a credit spend of a product without a group', function () {
+    pwShop(pwSubjectLevels());
+    $user = pwUser();
+    pwCredits($user, 3);
+    $locks = [];
+
+    DB::listen(function ($query) use (&$locks): void {
+        if (str_contains($query->sql, 'paywall_locks') && str_starts_with(strtolower($query->sql), 'insert')) {
+            $locks = array_merge($locks, $query->bindings);
+        }
+    });
+
+    expect(PwState::$app->make(Credits::class)->spend($user, 'PACK-BETA'))->toBe(Credits::SPENT)
+        ->and($locks)->toContain('levels:' . $user);
+});
+
+it('spends nothing of a grant anonymised by an erasure that ran after the spend read the grants', function () {
+    pwShop(pwSubjectLevels());
+    $user = pwUser();
+    pwCredits($user, 3);
+    $fired = false;
+
+    DB::listen(function ($query) use (&$fired, $user): void {
+        if (!$fired && DB::transactionLevel() > 0 && str_contains($query->sql, 'paywall_credit_grants') && str_contains(strtolower($query->sql), 'order by')) {
+            $fired = true;
+            PwState::$app->make(SubjectData::class)->erase($user, 'manager:1', 'Art. 17 request');
+        }
+    });
+
+    expect(PwState::$app->make(Credits::class)->spend($user, 'PACK-BETA'))->toBe(Credits::NO_CREDITS)
+        ->and($fired)->toBeTrue()
+        // The aborted spend rolls back the erasure nested in it here; what counts is that nothing was spent or granted.
+        ->and(DB::table(Credits::TABLE)->where('allowance_id', 'inv_1:downloads')->value('spent'))->toBe(0)
+        ->and(DB::table(Entitlements::TABLE)->count())->toBe(0);
+});

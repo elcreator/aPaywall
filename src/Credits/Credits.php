@@ -256,17 +256,18 @@ final class Credits
             $this->db->transaction(function () use ($userId, $product): void {
                 // One product per user, whatever environment the credit comes from: spends of it run one by one.
                 $this->locks->take(Locks::spend($userId, $product->sku));
+                // The levels lock also without a group: an erasure holds it, so a spend never runs half before it.
+                $groups = $this->membership->lock($userId, $product->group === null ? [] : [$product->group]);
 
                 if ($this->entitlements->has($userId, $product->sku, true) || $this->rights->byLevel($userId, $product)) {
                     throw new SpendAborted(self::ALREADY_AVAILABLE);
                 }
 
-                $groups = $product->group === null ? [] : $this->membership->lock($userId, [$product->group]);
                 $grantIds = $this->open($userId)->whereColumn('spent', '<', 'quantity')->orderBy('period_end')->orderBy('id')->pluck('id')->all();
 
                 foreach ($grantIds as $grantId) {
-                    // Conditional: two requests never spend the same last credit.
-                    $taken = $this->db->table(self::TABLE)->where('id', $grantId)->whereColumn('spent', '<', 'quantity')
+                    // Conditional: two requests never spend the same last credit, nor one of a grant erased since the read.
+                    $taken = $this->db->table(self::TABLE)->where('id', $grantId)->where('user_id', $userId)->whereColumn('spent', '<', 'quantity')
                         ->update(['spent' => $this->db->raw('spent + 1')]);
 
                     if ($taken === 0) {
