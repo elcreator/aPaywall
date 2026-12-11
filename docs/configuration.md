@@ -12,7 +12,7 @@ permission of its own. Everything is set in files:
 | Place | What |
 |---|---|
 | `config/aPaywall.php` of the package | the defaults, merged under `cms.settings.aPaywall` |
-| `core/custom/config/cms/settings/aPaywall.php` | your overrides; return only the keys you change |
+| `core/custom/config/cms/settings/aPaywall.php` | your overrides; return only the top-level keys you change (see below) |
 | Environment variables | four keys, read by `config/aPaywall.php` with `env()` |
 | Snippet parameters | per call, see [Snippets](snippets.md) |
 | Manager: template variable | the access level TV of each document (name from `tv`) |
@@ -24,6 +24,13 @@ Precedence, highest first:
 3. The environment variable, for the four keys marked below. The default of the key is `env('NAME', '')`, so a
    value in the override file replaces the variable.
 4. The default in `config/aPaywall.php`.
+
+The override file is merged with the defaults one top-level key at a time (Laravel `mergeConfigFrom`). A top-level
+key you return replaces the whole default for that key. Sections such as `pages`, `downloads`, `teaser`, `ads` and
+`cache` are not merged key by key. If you return `downloads` with only `link_minutes`, `downloads.key` is gone: it no
+longer reads `APAYWALL_DOWNLOAD_KEY`. If you return `pages` with only `return_param`, `pages.pricing` and
+`pages.login` are gone too. To change one nested option, copy the whole section from `config/aPaywall.php`, keep the
+`env()` calls you still want, and change the value. Top-level keys you do not return keep their defaults.
 
 Config is read when the application boots. After a change, restart long-running workers (queue workers, PHP-FPM
 with a long-lived opcache, Swoole or similar). If you cache the configuration, rebuild the cache.
