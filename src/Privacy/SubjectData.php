@@ -99,12 +99,15 @@ final class SubjectData
         $ended = [];
 
         for ($attempt = 1; ; $attempt++) {
+            $late = array_diff_key($this->orders($userId), $ended);
+
+            // A late order's rows are counted on their own: ended() of the previous pass may have dropped counted rows.
             if ($attempt > 1) {
-                $erased = array_sum($this->count($userId));
+                $erased += $this->orderRows($userId, $late);
             }
 
             // One transaction per order: each takes its order row before the user's locks (Support\Locks order).
-            foreach (array_diff_key($this->orders($userId), $ended) as $key => [$source, $orderId, $environment]) {
+            foreach ($late as $key => [$source, $orderId, $environment]) {
                 $this->reconciler->ended($source, $orderId, $environment, self::REASON);
                 $ended[$key] = true;
             }
@@ -198,6 +201,20 @@ final class SubjectData
 
         return $table !== LevelGrants::SOURCES ? $query
             : $query->where(static fn (Builder $q) => $q->whereNotNull('level')->orWhere('reason', '!=', self::REASON));
+    }
+
+    /** @param array<string, array{0: string, 1: string, 2: string}> $orders */
+    private function orderRows(int $userId, array $orders): int
+    {
+        $rows = 0;
+
+        foreach ($orders as [$source, $orderId, $environment]) {
+            $key = ['order_source' => $source, 'order_id' => $orderId, 'environment' => $environment];
+            $rows += $this->db->table(PurchaseOrders::TABLE)->where($key)->where('user_id', $userId)->count()
+                + $this->db->table(Entitlements::TABLE)->where($key)->where('user_id', $userId)->where('origin', Entitlements::ORDER)->count();
+        }
+
+        return $rows;
     }
 
     /** @return array<string, array{0: string, 1: string, 2: string}> the user's orders by key: source, id, environment */

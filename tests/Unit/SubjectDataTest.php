@@ -292,7 +292,7 @@ it('removes a level membership granted while the erasure reads the groups', func
         ->and(pwSubjectRows($user))->toBe(array_fill_keys(SubjectData::tables(), 0));
 });
 
-it('gives up, changing nothing, while orders keep arriving during the erasure', function () {
+it('gives up without anonymising anything while orders keep arriving during the erasure', function () {
     pwShop(pwSubjectLevels());
     $user = pwSubject();
     $before = pwSubjectRows($user);
