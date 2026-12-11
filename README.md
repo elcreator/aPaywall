@@ -57,7 +57,8 @@ withdrawal waiver), and there is no waiver field, waiver and past-due snippets, 
 What was paid is still granted: the aFina consumers that issue or renew access stay on, so a payment or a renewal
 published while the package is off is not lost; credits already bought can still be spent (`POST paywall/credit`) and
 the `aPaywallDownloads` snippet still lists downloads and the credit form. A cancelled or deleted order still takes
-its access back.
+its access back. aFina's subject commands still find, export and erase what the package stores about a user
+([Data subjects](docs/privacy.md)).
 For a staging copy of a site, set `APAYWALL_ENABLED=false`.
 
 ## Documentation
@@ -71,6 +72,7 @@ For a staging copy of a site, set `APAYWALL_ENABLED=false`.
 - [One-off products, downloads and credits](docs/products.md)
 - [Tests](docs/development.md)
 - [Legal basis](docs/legal-basis.md)
+- [Data subjects: export and erasure](docs/privacy.md)
 
 ## License
 

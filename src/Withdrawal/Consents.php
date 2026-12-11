@@ -2,6 +2,7 @@
 
 namespace Elcreator\aPaywall\Withdrawal;
 
+use Elcreator\aPaywall\Support\Locks;
 use Illuminate\Database\ConnectionInterface;
 
 /**
@@ -12,7 +13,7 @@ final class Consents
 {
     public const TABLE = 'paywall_withdrawal_consents';
 
-    public function __construct(private readonly ConnectionInterface $db)
+    public function __construct(private readonly ConnectionInterface $db, private readonly Locks $locks)
     {
     }
 
@@ -22,17 +23,24 @@ final class Consents
      */
     public function record(string $orderSource, string $orderId, int $userId, string $textVersion, int $periodDays, array $skus, string $acceptedAt, string $environment = 'live'): bool
     {
-        return $this->db->table(self::TABLE)->insertOrIgnore([
-            'order_source' => $orderSource,
-            'order_id' => $orderId,
-            'environment' => $environment,
-            'user_id' => max(0, $userId),
-            'text_version' => substr($textVersion, 0, 32),
-            'period_days' => max(0, $periodDays),
-            'skus' => json_encode(array_values($skus), JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES),
-            'accepted_at' => $acceptedAt,
-            'created_at' => date('Y-m-d H:i:s'),
-        ]) > 0;
+        return $this->db->transaction(function () use ($orderSource, $orderId, $userId, $textVersion, $periodDays, $skus, $acceptedAt, $environment): bool {
+            // An erasure holds the user's levels lock: the waiver is kept wholly before it (and anonymised) or after it.
+            if ($userId > 0) {
+                $this->locks->take(Locks::levels($userId));
+            }
+
+            return $this->db->table(self::TABLE)->insertOrIgnore([
+                'order_source' => $orderSource,
+                'order_id' => $orderId,
+                'environment' => $environment,
+                'user_id' => max(0, $userId),
+                'text_version' => substr($textVersion, 0, 32),
+                'period_days' => max(0, $periodDays),
+                'skus' => json_encode(array_values($skus), JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES),
+                'accepted_at' => $acceptedAt,
+                'created_at' => date('Y-m-d H:i:s'),
+            ]) > 0;
+        });
     }
 
     /** @return array{user_id: int, text_version: string, period_days: int, skus: list<string>, accepted_at: string}|null */
