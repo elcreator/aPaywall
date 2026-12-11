@@ -73,7 +73,7 @@ final class Credits
             ]) > 0;
 
             if ($new) {
-                $this->applyPending($grant->allowanceId, $grant->environment);
+                $this->applyPending($grant->allowanceId, $grant->environment, $grant->userId);
             }
 
             return $new;
@@ -81,14 +81,15 @@ final class Credits
     }
 
     /** Revocations that came before their grant (the history lane is unordered) are applied once it is here. */
-    private function applyPending(string $allowanceId, string $environment): void
+    private function applyPending(string $allowanceId, string $environment, int $userId): void
     {
-        // A row of an erased user (user id 0) only marks the allowance as erased: it is never applied.
-        $rows = $this->db->table(self::PENDING)->where('allowance_id', $allowanceId)->where('environment', $environment)->where('user_id', '>', 0)
+        $rows = $this->db->table(self::PENDING)->where('allowance_id', $allowanceId)->where('environment', $environment)
             ->orderBy('revision')->get();
 
         foreach ($rows as $row) {
-            $outcome = $this->revoke(new CreditRevocation($allowanceId, (int) $row->user_id, $environment, (int) $row->revision, (int) $row->asked, (int) $row->proposed));
+            // A row of an erased user (user id 0) is a tombstone: the refund it holds still applies to the grant.
+            $owner = (int) $row->user_id > 0 ? (int) $row->user_id : $userId;
+            $outcome = $this->revoke(new CreditRevocation($allowanceId, $owner, $environment, (int) $row->revision, (int) $row->asked, (int) $row->proposed));
 
             if ($outcome['result'] !== self::NO_GRANT) {
                 $this->db->table(self::PENDING)->where('id', $row->id)->delete();
@@ -113,9 +114,11 @@ final class Credits
                 return $outcome;
             }
 
-            // A held revocation of the allowance was erased with its user: a redelivery is not held for them again.
+            // A held revocation of the allowance was erased with its user: this one is kept without them too, for a late grant.
             if ($this->db->table(self::PENDING)->where('allowance_id', $revocation->allowanceId)->where('environment', $revocation->environment)
                 ->where('user_id', 0)->exists()) {
+                $this->holdRevocation(new CreditRevocation($revocation->allowanceId, 0, $revocation->environment, $revocation->revision, $revocation->asked, $revocation->proposed));
+
                 return ['result' => self::ERASED, 'asked' => $revocation->asked, 'revoked' => 0];
             }
 

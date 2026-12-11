@@ -320,6 +320,22 @@ it('does not hold a redelivered revocation for an erased user whose grant never 
 
     expect($credits->revokeOrHold(new CreditRevocation('held:inv_1:downloads', $user, 'live', 1, 1, 1))['result'])->toBe(Credits::ERASED)
         ->and($credits->revokeOrHold(new CreditRevocation('held:inv_1:downloads', $user, 'live', 2, 1, 1))['result'])->toBe(Credits::ERASED)
-        ->and(DB::table(Credits::PENDING)->where('allowance_id', 'held:inv_1:downloads')->pluck('user_id')->all())->toBe([0])
+        ->and(DB::table(Credits::PENDING)->where('allowance_id', 'held:inv_1:downloads')->orderBy('revision')->pluck('user_id')->all())->toBe([0, 0])
         ->and(pwSubjectRows($user))->toBe(pwErased());
+});
+
+it('applies an erased held revocation to a grant that arrives after the erasure', function () {
+    pwShop(pwSubjectLevels());
+    $user = pwSubject();
+    pwShared();
+    pwErase($user);
+    $credits = PwState::$app->make(Credits::class);
+
+    // A refund of revision 2 arrives between the erasure and the grant: it is kept for the grant, not dropped.
+    expect($credits->revokeOrHold(new CreditRevocation('held:inv_1:downloads', $user, 'live', 2, 2, 2))['result'])->toBe(Credits::ERASED)
+        ->and(pwCredits($user, 5, 'held:inv_1:downloads'))->toBeTrue()
+        ->and(DB::table(Credits::TABLE)->where('allowance_id', 'held:inv_1:downloads')->value('quantity'))->toBe(2)
+        ->and(DB::table(Credits::PENDING)->where('allowance_id', 'held:inv_1:downloads')->count())->toBe(0)
+        ->and($credits->revokeOrHold(new CreditRevocation('held:inv_1:downloads', $user, 'live', 1, 1, 1))['result'])->toBe(Credits::EXISTING)
+        ->and(DB::table(Credits::TABLE)->where('allowance_id', 'held:inv_1:downloads')->value('quantity'))->toBe(2);
 });
