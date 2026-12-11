@@ -11,7 +11,8 @@ use Illuminate\Database\ConnectionInterface;
  * Lock order, everywhere: an order's `paywall_orders` row (grants and revokes), then spend locks
  * sorted by SKU (grants and credit spends), then a user's levels lock (level sources, also read by
  * every group change: CourseMembership::lock() takes it), then
- * (user, group) locks sorted by group id (course and level groups).
+ * (user, group) locks sorted by group id (course and level groups). An allowance lock (credit grants
+ * and revocations of one allowance) is taken alone, before its grant row.
  */
 final class Locks
 {
@@ -29,6 +30,12 @@ final class Locks
     public static function levels(int $userId): string
     {
         return 'levels:' . $userId;
+    }
+
+    public static function allowance(string $environment, string $allowanceId): string
+    {
+        // Ids run to 128 chars; a hash keeps the name inside the 96-char column.
+        return 'allowance:' . hash('sha256', $environment . "\0" . $allowanceId);
     }
 
     public static function spend(int $userId, string $sku): string

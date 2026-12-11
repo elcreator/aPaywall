@@ -15,6 +15,7 @@ use Elcreator\aFina\Finance\Data\ExecutionContext;
 use Elcreator\aFina\Finance\Events\PaymentCaptured;
 use Elcreator\aFina\Finance\Events\PaymentRefunded;
 use Elcreator\aFina\Minimisation\Minimiser;
+use Elcreator\aPaywall\Credits\AllowanceContract;
 use Elcreator\aPaywall\Credits\Credits;
 use Elcreator\aPaywall\Integration\Afina\AllowanceSubscriber;
 use Elcreator\aPaywall\Integration\Afina\EntitlementSubscriber;
@@ -301,15 +302,21 @@ it('gives and takes the level of a membership through the installed policy, in r
         ->and(pwGroupsOf($user))->toBe([]);
 });
 
-it('maps published levels by configuration and never by plan', function () {
+it('maps a plan before its level, so a plan change within a level changes the rights', function () {
     pwAfina(['subscriptions' => ['from_plans' => ['studio-yearly' => 'enterprise'], 'from_levels' => ['studio' => 'team']]]);
     $user = pwUser();
     $other = pwUser();
 
-    expect(pwDeliver(pwMembershipEvent(pwMembership($user, 1, 'studio', ['plan_code' => 'studio-yearly'])), PW_MEMBERSHIP)->receipt['level'])->toBe('team')
-        ->and(pwDeliver(pwMembershipEvent(pwMembership($other, 1, 'studio', ['plan_code' => 'studio-monthly'])), PW_MEMBERSHIP)->receipt['level'])->toBe('team')
+    expect(pwDeliver(pwMembershipEvent(pwMembership($user, 1, 'studio', ['plan_code' => 'studio-monthly'])), PW_MEMBERSHIP)->receipt['level'])->toBe('team')
+        ->and(pwDeliver(pwMembershipEvent(pwMembership($other, 1, 'studio', ['plan_code' => 'studio-yearly'])), PW_MEMBERSHIP)->receipt['level'])->toBe('enterprise')
         ->and(pwGroupsOf($user))->toBe(['Team readers'])
-        ->and(pwGroupsOf($other))->toBe(['Team readers']);
+        ->and(pwGroupsOf($other))->toBe(['Enterprise readers']);
+
+    // The same level, another plan: a new revision with reason plan_changed moves the user from team to enterprise.
+    $change = pwMembership($user, 2, 'studio', ['plan_code' => 'studio-yearly', 'reason' => 'plan_changed']);
+    expect(pwDeliver(pwMembershipEvent($change), PW_MEMBERSHIP)->receipt)->toBe(['result' => 'applied', 'revision' => 2, 'level' => 'enterprise'])
+        ->and(pwGroupsOf($user))->toBe(['Enterprise readers'])
+        ->and(PwState::$app->make(LevelGrants::class)->sources($user)[0]['plan_code'])->toBe('studio-yearly');
 });
 
 it('fails an unmapped level until it is mapped, without moving the revision', function () {
@@ -411,4 +418,118 @@ it('takes memberships only from the configured publisher, whose revisions are on
     expect(pwDeliver(pwMembershipEvent(pwMembership($user, 9, 'pro')), PW_MEMBERSHIP)->receipt)->toBe(['skipped' => 'other_source'])
         ->and(pwDeliver(pwMembershipEvent(pwMembership($user, 1, 'plus'), source: 'othersubs'), PW_MEMBERSHIP)->receipt['result'])->toBe('applied')
         ->and(pwGroupsOf($user))->toBe(['Plus readers']);
+});
+
+function pwRevocationEvent(array $payload): IntegrationEvent
+{
+    return new IntegrationEvent(IntegrationEvent::newId(), 'AllowanceRevoked', 1, 'afinasubscriptions', 'subscription', 'sub_1', null,
+        '2026-12-11T10:06:00.000Z', '2026-12-11T10:06:00.000Z', IntegrationEvent::newId(), null, $payload);
+}
+
+function pwRevocation(int $userId, int $revision, int $revoke, array $overrides = []): array
+{
+    return $overrides + ['allowance_id' => 'in_1001:downloads', 'environment' => 'live', 'local_user_id' => (string) $userId, 'allowance' => 'downloads',
+        'period_start' => '2026-12-01T00:00:00+00:00', 'period_end' => '2027-12-01T00:00:00+00:00', 'revoke' => $revoke, 'proposed' => $revoke,
+        'actor' => 'manager:7', 'reason' => 'refund', 'revision' => $revision];
+}
+
+it('takes back unused credits on AllowanceRevoked through the installed policy, once per revision', function () {
+    pwAfina();
+    $user = pwUser();
+    PwState::$app->make(Credits::class)->grant(AllowanceContract::grant(pwAllowance($user, ['quantity' => 3,
+        'period_start' => gmdate('Y-m-d\TH:i:s\Z', time() - 86400), 'period_end' => gmdate('Y-m-d\TH:i:s\Z', time() + 86400 * 29)])));
+    $event = pwRevocationEvent(pwRevocation($user, 1, 10));
+
+    expect(PwState::$app->make(SubscriptionRegistry::class)->subscriber(PW_CREDITS)->eventTypes())->toBe(['AllowanceGranted', 'AllowanceRevoked'])
+        ->and(pwDeliver($event, PW_CREDITS)->receipt)->toBe(['result' => 'revoked', 'asked' => 10, 'revoked' => 3])
+        ->and(pwDeliver($event, PW_CREDITS)->receipt['result'])->toBe('existing')
+        ->and(PwState::$app->make(Credits::class)->balance($user))->toBe(0)
+        ->and(pwDeliver(pwRevocationEvent(pwRevocation($user, 1, 1, ['allowance' => 'other'])), PW_CREDITS)->receipt)->toBe(['skipped' => 'other_allowance']);
+});
+
+it('keeps an AllowanceRevoked that came before its grant and applies it once, when the grant arrives', function () {
+    pwAfina();
+    $user = pwUser();
+    $window = ['period_start' => gmdate('Y-m-d\TH:i:s\Z', time() - 86400), 'period_end' => gmdate('Y-m-d\TH:i:s\Z', time() + 86400 * 29)];
+    $event = pwRevocationEvent(pwRevocation($user, 1, 2));
+
+    // Delivered any number of times, it is acknowledged and held once.
+    expect(pwDeliver($event, PW_CREDITS)->receipt)->toBe(['result' => 'pending', 'asked' => 2, 'revoked' => 0])
+        ->and(pwDeliver($event, PW_CREDITS)->receipt['result'])->toBe('pending')
+        ->and(DB::table('paywall_credit_pending_revocations')->count())->toBe(1)
+        ->and(DB::table('paywall_credit_revocations')->count())->toBe(0)
+        ->and(pwDeliver(pwAllowanceEvent(pwAllowance($user, ['quantity' => 3] + $window)), PW_CREDITS)->receipt)->toBe(['granted' => 3])
+        ->and(PwState::$app->make(Credits::class)->balance($user))->toBe(1)
+        ->and(DB::table('paywall_credit_pending_revocations')->count())->toBe(0)
+        ->and(DB::table('paywall_credit_revocations')->count())->toBe(1)
+        // A later delivery of the same revision takes nothing more.
+        ->and(pwDeliver($event, PW_CREDITS)->receipt['result'])->toBe('existing')
+        ->and(PwState::$app->make(Credits::class)->balance($user))->toBe(1);
+});
+
+it('applies a revocation whose grant lands between its check and its hold', function () {
+    pwAfina();
+    $user = pwUser();
+    $window = ['period_start' => gmdate('Y-m-d\TH:i:s\Z', time() - 86400), 'period_end' => gmdate('Y-m-d\TH:i:s\Z', time() + 86400 * 29)];
+    $grant = pwAllowanceEvent(pwAllowance($user, ['quantity' => 3] + $window));
+    $armed = true;
+    // The concurrent grant: inserted and its pending scan done right after the revocation found no grant.
+    DB::listen(function ($query) use (&$armed, $grant): void {
+        $sql = strtolower($query->sql);
+
+        if ($armed && str_starts_with($sql, 'select') && str_contains($sql, 'paywall_credit_grants')) {
+            $armed = false;
+            pwDeliver($grant, PW_CREDITS);
+        }
+    });
+
+    expect(pwDeliver(pwRevocationEvent(pwRevocation($user, 1, 2)), PW_CREDITS)->receipt)->toBe(['result' => 'revoked', 'asked' => 2, 'revoked' => 2])
+        ->and($armed)->toBeFalse()
+        ->and(PwState::$app->make(Credits::class)->balance($user))->toBe(1)
+        ->and(DB::table('paywall_credit_pending_revocations')->count())->toBe(0)
+        ->and(DB::table('paywall_credit_revocations')->count())->toBe(1);
+});
+
+it('serializes the grant and the revocation of one allowance on its lock', function () {
+    pwAfina();
+    $user = pwUser();
+    $window = ['period_start' => gmdate('Y-m-d\TH:i:s\Z', time() - 86400), 'period_end' => gmdate('Y-m-d\TH:i:s\Z', time() + 86400 * 29)];
+    $log = new ArrayObject();
+    DB::listen(function ($query) use ($log): void {
+        $sql = strtolower($query->sql);
+
+        if (str_starts_with($sql, 'select') && str_contains($sql, 'paywall_locks')) {
+            $log[] = 'lock:' . $query->bindings[0];
+        } elseif (preg_match('/^(select|insert).*paywall_credit_(grants|pending_revocations)/', $sql, $m)) {
+            $log[] = $m[1] . ':' . $m[2];
+        }
+    });
+
+    pwDeliver(pwRevocationEvent(pwRevocation($user, 1, 2)), PW_CREDITS);
+    pwDeliver(pwAllowanceEvent(pwAllowance($user, ['quantity' => 3] + $window)), PW_CREDITS);
+    $locks = array_values(array_filter($log->getArrayCopy(), static fn (string $entry) => str_starts_with($entry, 'lock:allowance:')));
+
+    expect($locks)->toHaveCount(2)
+        ->and($locks[0])->toBe($locks[1])
+        ->and($log[0])->toBe($locks[0])
+        ->and($log[array_search('insert:grants', $log->getArrayCopy(), true) - 1])->toBe($locks[0]);
+});
+
+it('never takes the balance below zero from a revocation held before its grant', function () {
+    pwAfina();
+    $user = pwUser();
+    $window = ['period_start' => gmdate('Y-m-d\TH:i:s\Z', time() - 86400), 'period_end' => gmdate('Y-m-d\TH:i:s\Z', time() + 86400 * 29)];
+
+    pwDeliver(pwRevocationEvent(pwRevocation($user, 1, 2)), PW_CREDITS);
+    pwDeliver(pwRevocationEvent(pwRevocation($user, 2, 5)), PW_CREDITS);
+    pwDeliver(pwAllowanceEvent(pwAllowance($user, ['quantity' => 3] + $window)), PW_CREDITS);
+
+    expect(PwState::$app->make(Credits::class)->balance($user))->toBe(0)
+        ->and(DB::table('paywall_credit_revocations')->orderBy('revision')->pluck('revoked')->map(fn ($n) => (int) $n)->all())->toBe([2, 1]);
+});
+
+it('refuses a broken AllowanceRevoked', function () {
+    pwAfina();
+
+    expect(fn () => pwDeliver(pwRevocationEvent(pwRevocation(pwUser(), 0, 1)), PW_CREDITS))->toThrow(PermanentIntegrationException::class, '/revision');
 });

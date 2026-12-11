@@ -5,37 +5,46 @@ namespace Elcreator\aPaywall\Subscriptions;
 use Elcreator\aPaywall\Levels\Levels;
 
 /**
- * Which site level a published membership gives (`subscriptions` config): `from_levels` maps a
- * published level code; a published level without an entry is taken as the site level of the same
- * code. A code that names no configured level is refused, never resolved to some level.
+ * Which site level a published membership gives (`subscriptions` config): `from_plans` maps the plan
+ * code and wins; else `from_levels` maps a published level code; a published level without an entry is
+ * taken as the site level of the same code. A code that names no configured level is refused, never
+ * resolved to some level.
  *
- * Plans are not mapped: the publisher sends MembershipLevelChanged only when the level or past due
- * changes, so a plan switch within one level would leave a plan-based level stale.
+ * The publisher sends MembershipLevelChanged also when the plan changes within one level
+ * (reason `plan_changed`), so a plan mapping stays current.
  */
 final class LevelMap
 {
-    /** @param array<string, string> $fromLevels */
+    /**
+     * @param array<string, string> $fromLevels
+     * @param array<string, string> $fromPlans
+     */
     public function __construct(
         private readonly Levels $levels,
         private readonly array $fromLevels = [],
+        private readonly array $fromPlans = [],
     ) {
     }
 
     /** @param array<string, mixed> $config the `subscriptions` settings */
     public static function fromConfig(array $config, Levels $levels): self
     {
-        $out = [];
+        $maps = [];
 
         // Keys are cast back: PHP turns an all-digit code such as "2026" into an integer key.
-        foreach (is_array($config['from_levels'] ?? null) ? $config['from_levels'] : [] as $from => $to) {
-            $out[(string) $from] = is_string($to) ? trim($to) : '';
+        foreach (['from_levels', 'from_plans'] as $key) {
+            $maps[$key] = [];
+
+            foreach (is_array($config[$key] ?? null) ? $config[$key] : [] as $from => $to) {
+                $maps[$key][(string) $from] = is_string($to) ? trim($to) : '';
+            }
         }
 
-        return new self($levels, $out);
+        return new self($levels, $maps['from_levels'], $maps['from_plans']);
     }
 
     /**
-     * Problems of the configuration: entries whose target is not a configured level, and plan mappings.
+     * Problems of the configuration: entries whose target is not a configured level.
      *
      * @param array<string, mixed> $config
      * @return list<string>
@@ -44,21 +53,19 @@ final class LevelMap
     {
         $problems = [];
 
-        if (($config['from_plans'] ?? []) !== []) {
-            $problems[] = '`subscriptions.from_plans` is not supported: MembershipLevelChanged is published only when the level'
-                . ' or past due changes, not when a member switches plans within a level, so a plan mapping would go stale;'
-                . ' remove it and map published levels in `subscriptions.from_levels`';
-        }
+        foreach (['from_levels', 'from_plans'] as $key) {
+            $entries = $config[$key] ?? [];
 
-        $entries = $config['from_levels'] ?? [];
+            if (!is_array($entries)) {
+                $problems[] = '`subscriptions.' . $key . '` must map codes to level codes';
 
-        if (!is_array($entries)) {
-            return [...$problems, '`subscriptions.from_levels` must map codes to level codes'];
-        }
+                continue;
+            }
 
-        foreach ($entries as $from => $to) {
-            if (!is_string($to) || !$levels->has(trim($to))) {
-                $problems[] = '`subscriptions.from_levels`: "' . $from . '" must map to one of the levels ' . implode(', ', $levels->codes());
+            foreach ($entries as $from => $to) {
+                if (!is_string($to) || !$levels->has(trim($to))) {
+                    $problems[] = '`subscriptions.' . $key . '`: "' . $from . '" must map to one of the levels ' . implode(', ', $levels->codes());
+                }
             }
         }
 
@@ -70,13 +77,14 @@ final class LevelMap
      *
      * @throws UnmappedLevel when the code names no configured level
      */
-    public function level(?string $publishedLevel): ?string
+    public function level(?string $publishedLevel, ?string $planCode = null): ?string
     {
         if ($publishedLevel === null) {
             return null;
         }
 
-        $code = array_key_exists($publishedLevel, $this->fromLevels) ? $this->fromLevels[$publishedLevel] : $publishedLevel;
+        $code = $planCode !== null && array_key_exists($planCode, $this->fromPlans) ? $this->fromPlans[$planCode]
+            : (array_key_exists($publishedLevel, $this->fromLevels) ? $this->fromLevels[$publishedLevel] : $publishedLevel);
 
         if (!$this->levels->has($code)) {
             throw new UnmappedLevel($publishedLevel, $code);

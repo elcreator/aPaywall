@@ -27,7 +27,7 @@ final class MembershipContract
     public const ENTITY = 'member';
     public const SOURCE = 'afinasubscriptions';
 
-    public const REASONS = ['subscribed', 'upgraded', 'downgraded', 'past_due', 'recovered', 'ended', 'grace_expired'];
+    public const REASONS = ['subscribed', 'upgraded', 'downgraded', 'past_due', 'recovered', 'ended', 'grace_expired', 'plan_changed'];
 
     /** Producer level and plan codes. */
     public const CODE = '/^[a-z0-9][a-z0-9_.-]{0,63}$/D';

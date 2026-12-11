@@ -19,6 +19,13 @@ use Illuminate\Database\ConnectionInterface;
 final class Credits
 {
     public const TABLE = 'paywall_credit_grants';
+    public const REVOCATIONS = 'paywall_credit_revocations';
+    public const PENDING = 'paywall_credit_pending_revocations';
+
+    public const REVOKED = 'revoked';
+    public const EXISTING = 'existing';
+    public const NO_GRANT = 'no_grant';
+    public const PENDING_RESULT = 'pending';
 
     public const SPENT = 'spent';
     public const GUEST = 'guest';
@@ -50,16 +57,137 @@ final class Credits
             return false;
         }
 
-        return $this->db->table(self::TABLE)->insertOrIgnore([
-            'allowance_id' => $grant->allowanceId,
-            'user_id' => $grant->userId,
-            'environment' => $grant->environment,
-            'quantity' => $grant->quantity,
-            'spent' => 0,
-            'period_start' => self::format($grant->periodStart),
-            'period_end' => self::format($grant->periodEnd),
+        return $this->db->transaction(function () use ($grant): bool {
+            $this->locks->take(Locks::allowance($grant->environment, $grant->allowanceId));
+            $new = $this->db->table(self::TABLE)->insertOrIgnore([
+                'allowance_id' => $grant->allowanceId,
+                'user_id' => $grant->userId,
+                'environment' => $grant->environment,
+                'quantity' => $grant->quantity,
+                'spent' => 0,
+                'period_start' => self::format($grant->periodStart),
+                'period_end' => self::format($grant->periodEnd),
+                'created_at' => self::format($this->now()),
+            ]) > 0;
+
+            if ($new) {
+                $this->applyPending($grant->allowanceId, $grant->environment);
+            }
+
+            return $new;
+        });
+    }
+
+    /** Revocations that came before their grant (the history lane is unordered) are applied once it is here. */
+    private function applyPending(string $allowanceId, string $environment): void
+    {
+        $rows = $this->db->table(self::PENDING)->where('allowance_id', $allowanceId)->where('environment', $environment)->orderBy('revision')->get();
+
+        foreach ($rows as $row) {
+            $outcome = $this->revoke(new CreditRevocation($allowanceId, (int) $row->user_id, $environment, (int) $row->revision, (int) $row->asked, (int) $row->proposed));
+
+            if ($outcome['result'] !== self::NO_GRANT) {
+                $this->db->table(self::PENDING)->where('id', $row->id)->delete();
+            }
+        }
+    }
+
+    /**
+     * Revokes, or holds the revocation until its grant arrives. The allowance lock serializes this with grant(),
+     * so a grant never scans the held revocations between the check and the hold; the recheck after holding
+     * covers a grant that slipped in anyway.
+     *
+     * @return array{result: string, asked: int, revoked: int} result is REVOKED, EXISTING or PENDING_RESULT
+     */
+    public function revokeOrHold(CreditRevocation $revocation): array
+    {
+        return $this->db->transaction(function () use ($revocation): array {
+            $this->locks->take(Locks::allowance($revocation->environment, $revocation->allowanceId));
+            $outcome = $this->revoke($revocation);
+
+            if ($outcome['result'] !== self::NO_GRANT) {
+                return $outcome;
+            }
+
+            $this->holdRevocation($revocation);
+            $outcome = $this->revoke($revocation);
+
+            if ($outcome['result'] === self::NO_GRANT) {
+                return ['result' => self::PENDING_RESULT, 'asked' => $revocation->asked, 'revoked' => 0];
+            }
+
+            $this->db->table(self::PENDING)->where('allowance_id', $revocation->allowanceId)->where('environment', $revocation->environment)
+                ->where('revision', $revocation->revision)->delete();
+
+            return $outcome;
+        });
+    }
+
+    /** Keeps a revocation whose grant is not here yet until the grant arrives; a repeat of a revision changes nothing. */
+    private function holdRevocation(CreditRevocation $revocation): void
+    {
+        $this->db->table(self::PENDING)->insertOrIgnore([
+            'allowance_id' => $revocation->allowanceId,
+            'environment' => $revocation->environment,
+            'revision' => $revocation->revision,
+            'user_id' => $revocation->userId,
+            'asked' => $revocation->asked,
+            'proposed' => $revocation->proposed,
             'created_at' => self::format($this->now()),
-        ]) > 0;
+        ]);
+    }
+
+    /**
+     * Takes back at most the unused credits of a grant (a lapsed period has none), once per (allowance_id,
+     * environment, revision). What was spent stays spent and the balance never goes below 0. Both numbers are
+     * recorded; a revocation of a grant that is not here (yet) records nothing (see holdRevocation).
+     *
+     * @return array{result: string, asked: int, revoked: int} result is REVOKED, EXISTING or NO_GRANT
+     */
+    public function revoke(CreditRevocation $revocation): array
+    {
+        return $this->db->transaction(function () use ($revocation): array {
+            $grant = $this->db->table(self::TABLE)->where('allowance_id', $revocation->allowanceId)->where('environment', $revocation->environment)
+                ->lockForUpdate()->first();
+
+            if ($grant === null || (int) $grant->user_id !== $revocation->userId) {
+                return ['result' => self::NO_GRANT, 'asked' => $revocation->asked, 'revoked' => 0];
+            }
+
+            $key = ['allowance_id' => $revocation->allowanceId, 'environment' => $revocation->environment, 'revision' => $revocation->revision];
+            $row = $this->db->table(self::REVOCATIONS)->where($key)->first();
+
+            if ($row !== null) {
+                return ['result' => self::EXISTING, 'asked' => (int) $row->asked, 'revoked' => (int) $row->revoked];
+            }
+
+            $lapsed = $grant->period_end !== null && (string) $grant->period_end <= self::format($this->now());
+            $revoked = $lapsed ? 0 : min($revocation->asked, max(0, (int) $grant->quantity - (int) $grant->spent));
+
+            if ($revoked > 0) {
+                $this->db->table(self::TABLE)->where('id', $grant->id)->update(['quantity' => $this->db->raw('quantity - ' . $revoked)]);
+            }
+
+            $this->db->table(self::REVOCATIONS)->insert($key + ['user_id' => $revocation->userId, 'asked' => $revocation->asked,
+                'proposed' => $revocation->proposed, 'revoked' => $revoked, 'created_at' => self::format($this->now())]);
+
+            return ['result' => self::REVOKED, 'asked' => $revocation->asked, 'revoked' => $revoked];
+        });
+    }
+
+    /** @return list<array<string, mixed>> the user's revocations, newest first */
+    public function revocations(int $userId): array
+    {
+        return $userId <= 0 ? [] : $this->db->table(self::REVOCATIONS)->where('user_id', $userId)->orderByDesc('id')->limit(50)
+            ->get()->map(static fn ($row): array => [
+                'allowance_id' => (string) $row->allowance_id,
+                'environment' => (string) $row->environment,
+                'revision' => (int) $row->revision,
+                'asked' => (int) $row->asked,
+                'proposed' => (int) $row->proposed,
+                'revoked' => (int) $row->revoked,
+                'created_at' => $row->created_at === null ? null : (string) $row->created_at,
+            ])->all();
     }
 
     /** Unused credits of periods that have not ended. */

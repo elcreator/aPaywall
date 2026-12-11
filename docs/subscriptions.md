@@ -26,9 +26,10 @@ one out, `php artisan apaywall:level <id> --sync` removes the access only its su
   cannot bring the level back.
 - **Mapping.** `subscriptions.from_levels` maps a published level to a site level. A published level without an
   entry gives the level of the same code. A code that names no level fails the delivery (`apaywall:check` reports
-  such entries); map it and redeliver. So does a level whose groups do not exist in EVO. Plans are not mapped: an
-  event is published only when the level or `past_due` changes, not when a member switches plans within a level, so
-  a plan mapping would go stale; `apaywall:check` refuses `subscriptions.from_plans` and the consumer ignores it.
+  such entries); map it and redeliver. So does a level whose groups do not exist in EVO. `subscriptions.from_plans`
+  maps a plan code to a site level and wins over `from_levels`: the publisher also sends an event when a member
+  switches plans within a level (reason `plan_changed`, a new revision with the same `level`), so the rights follow
+  the plan. A plan without an entry falls back to the level mapping; `apaywall:check` reports an entry that names no level.
 - **Past due.** The level stays while the grace window keeps it; `past_due` and `access_until` are stored (informational, it may be stale) with the
   source for `[!aPaywallPastDue!]`.
 

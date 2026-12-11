@@ -10,6 +10,7 @@ use Elcreator\aPaywall\Integration\Afina\EntitlementSubscriber;
 use Elcreator\aPaywall\Levels\InvalidLevelConfig;
 use Elcreator\aPaywall\Levels\Levels;
 use Elcreator\aPaywall\Paywall;
+use Elcreator\aPaywall\Credits\Credits;
 use Elcreator\aPaywall\Subscriptions\LevelGrants;
 use Elcreator\aPaywall\Subscriptions\LevelMap;
 use Elcreator\aPaywall\aPaywallServiceProvider;
@@ -75,6 +76,7 @@ final class Operations
         $paywall->forget();
         $level = $paywall->levelOf($user);
         $grants = $this->app->make(LevelGrants::class);
+        $credits = $this->app->make(Credits::class);
         $levelGroups = array_flip($levels->groupNames());
 
         return [
@@ -86,6 +88,7 @@ final class Operations
             'level_groups' => array_values(array_filter($this->app->make(MembershipRepository::class)->groupNames($user), static fn (string $g): bool => isset($levelGroups[$g]))),
             'added_groups' => $grants->addedGroups($user),
             'past_due' => $grants->pastDue($user) !== null,
+            'credits' => ['balance' => $credits->balance($user), 'revocations' => $credits->revocations($user)],
             'sources' => array_map(static fn (array $row): array => [
                 'source' => (string) $row['source'],
                 'ref' => (string) $row['ref'],

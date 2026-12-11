@@ -1,6 +1,7 @@
 <?php
 
 use Elcreator\aPaywall\Credits\AllowanceContract;
+use Elcreator\aPaywall\Credits\CreditRevocation;
 use Elcreator\aPaywall\Credits\Credits;
 use Elcreator\aPaywall\Purchases\Entitlements;
 use Elcreator\aPaywall\Purchases\PurchaseReconciler;
@@ -133,4 +134,49 @@ it('validates AllowanceGranted payloads against contract v1', function () {
         ->and(AllowanceContract::errors(pwAllowance(7, ['period_start' => '2027-01-02T00:00:00Z', 'period_end' => '2027-01-01T00:00:00Z'])))->toBe(['/period_end' => 'must be after period_start'])
         ->and(AllowanceContract::errors(pwAllowance(7, ['period_end' => '2027-01-01 00:00:00'])))->toHaveKey('/period_end')
         ->and(AllowanceContract::errors(pwAllowance(7, ['allowance_id' => str_repeat('x', 129)])))->toHaveKey('/allowance_id');
+});
+
+it('takes back at most the unused credits of a grant, once per revision, and never below zero', function () {
+    pwShop(pwLevelSets()['five levels'][0]);
+    $user = pwUser();
+    pwCredits($user, 5, 'in_1:downloads');
+    pwCredits($user, 2, 'in_2:downloads');
+    $credits = pwCreditService();
+    $revoke = static fn (string $id, int $revision, int $asked, ?int $userId = null) => $credits->revoke(
+        new CreditRevocation($id, $userId ?? (int) DB::table('paywall_credit_grants')->where('allowance_id', $id)->value('user_id'), 'live', $revision, $asked, $asked));
+    DB::table('paywall_credit_grants')->where('allowance_id', 'in_1:downloads')->update(['spent' => 3]);
+
+    // More than the 2 unused credits: those 2 are taken, the 3 spent stay spent.
+    expect($revoke('in_1:downloads', 1, 4))->toBe(['result' => Credits::REVOKED, 'asked' => 4, 'revoked' => 2])
+        ->and($credits->balance($user))->toBe(2)
+        ->and($revoke('in_1:downloads', 1, 4)['result'])->toBe(Credits::EXISTING)
+        ->and($credits->balance($user))->toBe(2)
+        ->and($revoke('in_1:downloads', 2, 3)['revoked'])->toBe(0)
+        ->and(DB::table('paywall_credit_grants')->where('allowance_id', 'in_1:downloads')->first())->toMatchObject(['quantity' => 3, 'spent' => 3])
+        ->and($revoke('in_2:downloads', 1, 1)['revoked'])->toBe(1)
+        ->and($credits->balance($user))->toBe(1)
+        // A grant that is not here, or belongs to another user, records nothing.
+        ->and($revoke('in_9:downloads', 1, 1, $user)['result'])->toBe(Credits::NO_GRANT)
+        ->and($revoke('in_2:downloads', 5, 1, $user + 1000)['result'])->toBe(Credits::NO_GRANT)
+        ->and(array_column($credits->revocations($user), 'revoked'))->toBe([1, 0, 2]);
+});
+
+it('takes nothing back from a lapsed period but keeps the record', function () {
+    pwShop(pwLevelSets()['five levels'][0]);
+    $user = pwUser();
+    pwCredits($user, 3, 'in_old:downloads', '-60 days', '-30 days');
+
+    expect(pwCreditService()->revoke(new CreditRevocation('in_old:downloads', $user, 'live', 1, 2, 2)))->toBe(['result' => Credits::REVOKED, 'asked' => 2, 'revoked' => 0])
+        ->and(DB::table('paywall_credit_grants')->value('quantity'))->toBe(3);
+});
+
+it('leaves a product got with a credit when the credits are taken back', function () {
+    pwShop(pwLevelSets()['five levels'][0]);
+    $user = pwUser();
+    pwCredits($user, 2, 'in_1:downloads');
+
+    expect(pwCreditService()->spend($user, 'pack-alpha'))->toBe(Credits::SPENT)
+        ->and(pwCreditService()->revoke(new CreditRevocation('in_1:downloads', $user, 'live', 1, 5, 5))['revoked'])->toBe(1)
+        ->and(pwCreditService()->balance($user))->toBe(0)
+        ->and(PwState::$app->make(Entitlements::class)->has($user, 'PACK-ALPHA'))->toBeTrue();
 });
