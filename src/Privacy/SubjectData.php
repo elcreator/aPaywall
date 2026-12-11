@@ -175,7 +175,7 @@ final class SubjectData
             $this->db->table(LevelGrants::ERASED)->where($key)->where('revision', '<', (int) $row->revision)->update(['revision' => (int) $row->revision]);
         }
 
-        // Free text of a manager can name the person: kept for the operator's review, without the user id.
+        // A manager's note can name the person: kept for the operator's review, without the user id.
         $notes = $this->db->table(LevelGrants::SOURCES)->where('user_id', $userId)->where('note', '!=', '')->orderBy('id')
             ->get(['source', 'ref', 'note'])
             ->map(static fn ($row): array => ['source' => (string) $row->source, 'ref' => (string) $row->ref, 'note' => (string) $row->note])
