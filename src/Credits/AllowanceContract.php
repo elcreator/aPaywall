@@ -32,7 +32,9 @@ final class AllowanceContract
     /** The payload members the consumer needs, nothing else (LB-EU-GDPR-MINIMISATION). */
     public const MINIMISATION = [
         'mode' => 'allowlist',
-        'allow' => ['/allowance_id', '/environment', '/local_user_id', '/allowance', '/quantity', '/period_start', '/period_end'],
+        'allow' => ['/allowance_id', '/environment', '/local_user_id', '/allowance', '/quantity', '/period_start', '/period_end',
+        // AllowanceRevoked: the amounts and the revision, not the manager or the reason.
+        '/revoke', '/proposed', '/revision'],
         'mask' => [],
     ];
 

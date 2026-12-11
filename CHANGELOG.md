@@ -11,6 +11,14 @@ All notable changes to this package are recorded here. The format follows
 
 ### Added
 
+- `AllowanceRevoked` (contract v1) in the credits consumer: after a refund it takes back at most the unused credits
+  of the grant, once per `allowance_id` and `revision`; spent credits and products got with a credit stay and the
+  balance never goes below 0. What was asked, proposed and taken back is shown by `paywall.level` under `credits`.
+  New table `paywall_credit_revocations` (run `artisan migrate`).
+- `subscriptions.from_plans` (plan code => level) again, now that the publisher also sends `MembershipLevelChanged`
+  for a plan change within a level (reason `plan_changed`); `apaywall:check` and `paywall.health` report entries that
+  name no level.
+
 - `docs/legal-basis.md`: the legal basis of the withdrawal waiver, the 14-day period, the stored consent and the
   minimisation policies, with entry IDs referenced from config, code and `lang/en`.
 - One-off products from configuration (`products`): files, a course user group, credit eligibility and an optional
@@ -42,8 +50,7 @@ All notable changes to this package are recorded here. The format follows
 - Levels from subscriptions: an aFina consumer per environment of `MembershipLevelChanged` v1 gives and takes the
   level in revision order (repeats and late events change nothing, a replay after the end cannot re-grant), with
   `subscriptions.from_levels` mapping published levels to site levels; an unmapped level fails the delivery. Plans
-  are not mapped (a plan switch within a level publishes no event): `apaywall:check` refuses
-  `subscriptions.from_plans`. Only the publisher in `subscriptions.source` counts.
+  are mapped by `subscriptions.from_plans`. Only the publisher in `subscriptions.source` counts.
 - Level sources per user (`paywall_level_sources`: subscription per environment, manual, later Buy Me a Coffee): a
   level group is joined while any source gives the level. One ownership rule for level and course groups: a membership
   stays while an active purchase right or a level needs it and is left only when the package added it; changes run

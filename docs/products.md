@@ -46,7 +46,14 @@ event type `AllowanceGranted`, schema 1 and entity `subscription`. The payload h
 optional `subscription_id` and `plan_ref`. `POST paywall/credit` (`sku`, `return`, `_token`) spends the credit that
 lapses first. The core checks CSRF tokens only for manager sessions, so the form carries the package's own session
 token (`Http\FormToken`). A product the reader can already have costs nothing. A refund of an order never
-touches a product got with a credit and gives no credit back. `Credits::grant()` is the same entry point for code
+touches a product got with a credit and gives no credit back.
+
+**Credits taken back.** `AllowanceRevoked` (v1: `allowance_id`, `environment`, `local_user_id`, `allowance`, `revoke`
+1-1000, `proposed`, `revision`) is sent after a refund of a period. The consumer takes back at most the credits of
+that grant that are still unused: what was spent stays spent, a lapsed period has nothing to take, and the balance
+never goes below 0. Each `revision` of an `allowance_id` counts once; a repeat changes nothing. A revocation
+that arrives before its grant is retried. Products got with a credit stay. How much was asked, proposed and taken
+back is kept per revision and shown by the MCP tool `paywall.level` under `credits`. `Credits::grant()` is the same entry point for code
 without aFina.
 
 **Right of withdrawal.** Put `[!aPaywallWithdrawal!]` (uncached) in the sCommerce checkout form. It shows the checkbox,

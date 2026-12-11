@@ -89,6 +89,8 @@ it('answers paywall.level with the level, its sources and a masked e-mail (scena
     $payload = pwMembership($user, 2, 'pro', ['past_due' => true, 'reason' => 'past_due', 'access_until' => '2026-12-17T10:00:00.000Z', 'plan_code' => 'pro-monthly']);
     $change = Elcreator\aPaywall\Subscriptions\MembershipContract::change($payload);
     $grants->applySubscription($change, 'pro');
+    pwCredits($user, 3, 'in_1:downloads');
+    PwState::$app->make(Elcreator\aPaywall\Credits\Credits::class)->revoke(new Elcreator\aPaywall\Credits\CreditRevocation('in_1:downloads', $user, 'live', 1, 5, 4));
 
     $result = pwMcpCall(Tools\LevelTool::class, ['user' => $user]);
     $json = json_encode($result['data']);
@@ -103,6 +105,8 @@ it('answers paywall.level with the level, its sources and a masked e-mail (scena
         ->and($result['data']['sources'][0])->toMatchArray(['source' => 'manual', 'level' => 'plus', 'note' => 'Press pass', 'actor' => 'manager:1'])
         ->and($result['data']['sources'][1])->toMatchArray(['source' => 'subscription', 'ref' => 'live', 'level' => 'pro', 'revision' => 2,
             'past_due' => true, 'access_until' => '2026-12-17 10:00:00', 'plan_code' => 'pro-monthly'])
+        ->and($result['data']['credits'])->toMatchArray(['balance' => 0])
+        ->and($result['data']['credits']['revocations'][0])->toMatchArray(['allowance_id' => 'in_1:downloads', 'revision' => 1, 'asked' => 5, 'proposed' => 4, 'revoked' => 3])
         ->and($json)->not->toContain('jane')->not->toContain('example.com');
 });
 

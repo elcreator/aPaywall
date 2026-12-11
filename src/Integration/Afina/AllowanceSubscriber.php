@@ -9,11 +9,14 @@ use Elcreator\aFina\Events\IntegrationEvent;
 use Elcreator\aFina\Events\SubscriptionRegistry;
 use Elcreator\aPaywall\Credits\AllowanceContract;
 use Elcreator\aPaywall\Credits\Credits;
+use Elcreator\aPaywall\Credits\RevocationContract;
+use Elcreator\aFina\Delivery\RetryableIntegrationException;
 use Illuminate\Contracts\Config\Repository as Config;
 
 /**
  * aFina consumer of `AllowanceGranted` (AllowanceContract v1) for one environment: adds download
- * credits once per `allowance_id`. Other allowance kinds are skipped.
+ * credits once per `allowance_id`, and of `AllowanceRevoked` (RevocationContract v1): takes back the unused part
+ * of a grant once per (`allowance_id`, `revision`). Other allowance kinds are skipped.
  */
 final class AllowanceSubscriber implements EventSubscriberInterface
 {
@@ -34,7 +37,7 @@ final class AllowanceSubscriber implements EventSubscriberInterface
 
     public function eventTypes(): array
     {
-        return [AllowanceContract::TYPE];
+        return [AllowanceContract::TYPE, RevocationContract::TYPE];
     }
 
     public function register(SubscriptionRegistry $registry, Config $config): void
@@ -51,7 +54,11 @@ final class AllowanceSubscriber implements EventSubscriberInterface
 
     public function handle(IntegrationEvent $event): DeliveryOutcome
     {
-        if ($event->event_type !== AllowanceContract::TYPE || $event->source === EntitlementSubscriber::SOURCE) {
+        if ($event->event_type === RevocationContract::TYPE && $event->source !== EntitlementSubscriber::SOURCE) {
+            return $this->revoke($event);
+        }
+
+        if (!in_array($event->event_type, [AllowanceContract::TYPE, RevocationContract::TYPE], true) || $event->source === EntitlementSubscriber::SOURCE) {
             return DeliveryOutcome::succeeded(['skipped' => 'not_handled']);
         }
 
@@ -84,5 +91,42 @@ final class AllowanceSubscriber implements EventSubscriberInterface
         $new = ($this->credits)()->grant(AllowanceContract::grant($payload));
 
         return DeliveryOutcome::succeeded($new ? ['granted' => (int) $payload['quantity']] : ['existing' => 1]);
+    }
+
+    private function revoke(IntegrationEvent $event): DeliveryOutcome
+    {
+        $payload = $event->payload;
+
+        if ($event->schema_version !== RevocationContract::VERSION) {
+            throw new PermanentIntegrationException('AllowanceRevoked schema version ' . $event->schema_version . ' is not supported; aPaywall reads version ' . RevocationContract::VERSION . '.');
+        }
+
+        $errors = RevocationContract::errors($payload);
+
+        if ($errors !== []) {
+            $members = implode(', ', array_map(static fn (string $pointer, string $reason) => $pointer . ' ' . $reason, array_keys($errors), $errors));
+
+            throw new PermanentIntegrationException(
+                'AllowanceRevoked breaks contract v1: ' . $members . '.',
+                'A payload without these members usually means the minimisation policy of ' . $this->id() . ' drops them.',
+            );
+        }
+
+        if ($payload['environment'] !== $this->environment) {
+            return DeliveryOutcome::succeeded(['skipped' => 'other_environment']);
+        }
+
+        if ($payload['allowance'] !== $this->allowance) {
+            return DeliveryOutcome::succeeded(['skipped' => 'other_allowance']);
+        }
+
+        $outcome = ($this->credits)()->revoke(RevocationContract::revocation($payload));
+
+        // The history lane is unordered: the grant may still be on its way.
+        if ($outcome['result'] === Credits::NO_GRANT) {
+            throw new RetryableIntegrationException('The grant ' . $payload['allowance_id'] . ' is not here (yet) for the user of this revocation.');
+        }
+
+        return DeliveryOutcome::succeeded(['result' => $outcome['result'], 'asked' => $outcome['asked'], 'revoked' => $outcome['revoked']]);
     }
 }
