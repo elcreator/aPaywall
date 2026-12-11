@@ -34,7 +34,8 @@ package's. The access revision is raised, so the user's next request rebuilds th
 | Table | On erasure | Why |
 | --- | --- | --- |
 | `paywall_entitlements` | Rights revoked, rows deleted | The order or credit spend they came from is kept below, without the user. |
-| `paywall_level_sources` | Manual sources deleted; a subscription source keeps only its environment and revision (reason `erased`) | A manual note can name the person. The revision makes a redelivered membership change of that revision or an older one give nothing back. |
+| `paywall_level_sources` | Deleted | A manual note can name the person. A subscription's revision is kept below, without the user. |
+| `paywall_erased_subscriptions` | Written: environment, subscription id and revision | No user id. A redelivered membership change of that subscription with that revision or an older one gives nothing back. A change without a `subscription_id` is not covered. |
 | `paywall_level_groups` | Deleted | Package-added level memberships, removed first. |
 | `paywall_orders` | `user_id` set to 0, state `revoked`, reason `erased` | Stops a replayed paid event from granting again. The shop keeps the order itself. |
 | `paywall_credit_grants` | `user_id` set to 0 | The `allowance_id` deduplicates a replayed `AllowanceGranted`. Quantity and spent stay for the books. |
@@ -51,7 +52,7 @@ questions in [Legal basis](legal-basis.md).
 
 What aPaywall guarantees against a replay: a paid event of an erased order grants nothing, an `AllowanceGranted`
 already seen adds no credits, an `AllowanceRevoked` is not held for the user, and a membership change of a revision
-already seen gives no level. A newer event still applies: a subscription that keeps running at the provider gives
+already seen gives no level when it carries the subscription id. A newer event still applies: a subscription that keeps running at the provider gives
 its level or credits again on its next renewal, and a payment event for an order aPaywall never saw grants as usual.
 End the user's subscriptions before the erasure.
 

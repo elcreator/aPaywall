@@ -164,14 +164,19 @@ final class SubjectData
         );
         $locked = $this->membership->lock($userId, array_values(array_unique(array_map('strval', $groups))), false);
 
+        // A subscription leaves its revision under its own id, without the user: a redelivered change of that
+        // revision or an older one then gives nothing back (LevelGrants::applySubscription()).
+        $subscriptions = $this->db->table(LevelGrants::SOURCES)->where('user_id', $userId)->where('source', LevelGrants::SUBSCRIPTION)
+            ->where('subscription_id', '!=', '')->get(['ref', 'subscription_id', 'revision']);
+
+        foreach ($subscriptions as $row) {
+            $key = ['environment' => (string) $row->ref, 'subscription_id' => (string) $row->subscription_id];
+            $this->db->table(LevelGrants::ERASED)->insertOrIgnore($key + ['revision' => (int) $row->revision]);
+            $this->db->table(LevelGrants::ERASED)->where($key)->where('revision', '<', (int) $row->revision)->update(['revision' => (int) $row->revision]);
+        }
+
         // Without a right or a level left, sync() leaves every membership the package added, never an admin's.
-        $this->db->table(LevelGrants::SOURCES)->where('user_id', $userId)->where('source', '!=', LevelGrants::SUBSCRIPTION)->delete();
-        // A subscription source keeps only its environment and revision: a redelivered change of that revision or
-        // an older one then gives nothing back (LevelGrants::applySubscription()).
-        $this->db->table(LevelGrants::SOURCES)->where('user_id', $userId)->where('source', LevelGrants::SUBSCRIPTION)->update([
-            'level' => null, 'past_due' => false, 'access_until' => null, 'reason' => self::REASON, 'note' => '', 'actor' => '',
-            'subscription_id' => '', 'plan_code' => '', 'changed_at' => null, 'updated_at' => date('Y-m-d H:i:s'),
-        ]);
+        $this->db->table(LevelGrants::SOURCES)->where('user_id', $userId)->delete();
         $this->db->table(Entitlements::TABLE)->where('user_id', $userId)->whereNull('revoked_at')
             ->update(['revoked_at' => date('Y-m-d H:i:s'), 'revoke_reason' => self::REASON]);
 
@@ -207,13 +212,9 @@ final class SubjectData
         return array_merge(self::DELETED, self::ANONYMISED);
     }
 
-    /** The user's rows of a table; an erased subscription source (its revision only) is no longer the user's data. */
     private function rows(string $table, int $userId): Builder
     {
-        $query = $this->db->table($table)->where('user_id', $userId);
-
-        return $table !== LevelGrants::SOURCES ? $query
-            : $query->where(static fn (Builder $q) => $q->whereNotNull('level')->orWhere('reason', '!=', self::REASON));
+        return $this->db->table($table)->where('user_id', $userId);
     }
 
     /** @return array<string, array{0: string, 1: string, 2: string}> the user's orders by key: source, id, environment */

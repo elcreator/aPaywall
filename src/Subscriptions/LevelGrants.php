@@ -27,6 +27,8 @@ final class LevelGrants
 {
     public const SOURCES = 'paywall_level_sources';
     public const GROUPS = 'paywall_level_groups';
+    /** Newest revision of each erased subscription, keyed by subscription id, without the user. */
+    public const ERASED = 'paywall_erased_subscriptions';
 
     public const SUBSCRIPTION = 'subscription';
     public const MANUAL = 'manual';
@@ -61,12 +63,9 @@ final class LevelGrants
     {
         return $this->db->transaction(function () use ($change, $level): string {
             $this->locks->take(Locks::levels($change->userId));
-            $stored = $this->db->table(self::SOURCES)
-                ->where('user_id', $change->userId)->where('source', self::SUBSCRIPTION)->where('ref', $change->environment)
-                ->lockForUpdate()->value('revision');
 
-            if ($stored !== null && (int) $stored >= $change->revision) {
-                return (int) $stored === $change->revision ? self::EXISTING : self::STALE;
+            if (($seen = $this->compare($this->storedRevision($change, true), $change)) !== null) {
+                return $seen;
             }
 
             $this->write($change->userId, self::SUBSCRIPTION, $change->environment, [
@@ -91,15 +90,29 @@ final class LevelGrants
      */
     public function seen(MembershipChange $change): ?string
     {
-        $stored = $this->db->table(self::SOURCES)
-            ->where('user_id', $change->userId)->where('source', self::SUBSCRIPTION)->where('ref', $change->environment)
-            ->value('revision');
+        return $this->compare($this->storedRevision($change, false), $change);
+    }
 
-        if ($stored === null || (int) $stored < $change->revision) {
+    /** The newest revision seen of the change's source: the user's own, else what an erasure kept of the subscription. */
+    private function storedRevision(MembershipChange $change, bool $lock): ?int
+    {
+        $query = $this->db->table(self::SOURCES)->where('user_id', $change->userId)->where('source', self::SUBSCRIPTION)->where('ref', $change->environment);
+        $stored = ($lock ? $query->lockForUpdate() : $query)->value('revision');
+
+        if ($stored === null && $change->subscriptionId !== '') {
+            $stored = $this->db->table(self::ERASED)->where('environment', $change->environment)->where('subscription_id', $change->subscriptionId)->value('revision');
+        }
+
+        return $stored === null ? null : (int) $stored;
+    }
+
+    private function compare(?int $stored, MembershipChange $change): ?string
+    {
+        if ($stored === null || $stored < $change->revision) {
             return null;
         }
 
-        return (int) $stored === $change->revision ? self::EXISTING : self::STALE;
+        return $stored === $change->revision ? self::EXISTING : self::STALE;
     }
 
     /**

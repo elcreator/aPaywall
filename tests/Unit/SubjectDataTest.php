@@ -37,11 +37,11 @@ function pwSubject(string $order = '501', string $allowance = 'inv_1:downloads')
     return $user;
 }
 
-function pwSubjectChange(int $userId): MembershipChange
+function pwSubjectChange(int $userId, int $revision = 3): MembershipChange
 {
     $code = Levels::fromConfig(pwSubjectLevels())->highest()->code;
 
-    return new MembershipChange($userId, 'live', $code, 'plan_' . $code, false, 'renewed', 3, new DateTimeImmutable('2026-12-01 10:00:00'), null, 'sub_' . $userId);
+    return new MembershipChange($userId, 'live', $code, 'plan_' . $code, false, 'renewed', $revision, new DateTimeImmutable('2026-12-01 10:00:00'), null, 'sub_' . $userId);
 }
 
 function pwSubjectLevels(): array
@@ -61,10 +61,10 @@ function pwSubjectRows(int $userId): array
     return $rows;
 }
 
-/** What an erasure leaves of pwSubject(): the subscription source's revision, no longer found as the user's. */
+/** What an erasure leaves of pwSubject(): no row of the user. */
 function pwErased(): array
 {
-    return array_replace(array_fill_keys(SubjectData::tables(), 0), [LevelGrants::SOURCES => 1]);
+    return array_fill_keys(SubjectData::tables(), 0);
 }
 
 function pwListener(): SubjectListener
@@ -124,8 +124,8 @@ it('erases the user: rights and package memberships gone, records kept without t
         ->and((array) DB::table('paywall_withdrawal_consents')->where('order_id', '501')->first(['user_id', 'text_version']))->toBe(['user_id' => 0, 'text_version' => 'v1'])
         ->and(DB::table('paywall_credit_grants')->where('allowance_id', 'inv_1:downloads')->first())->toMatchObject(['user_id' => 0, 'spent' => 1])
         ->and(DB::table('paywall_credit_revocations')->where('allowance_id', 'inv_1:downloads')->value('user_id'))->toBe(0)
-        ->and((array) DB::table('paywall_level_sources')->where('user_id', $user)->first(['source', 'ref', 'level', 'revision', 'subscription_id', 'reason']))
-            ->toBe(['source' => 'subscription', 'ref' => 'live', 'level' => null, 'revision' => 3, 'subscription_id' => '', 'reason' => 'erased'])
+        ->and(DB::table(LevelGrants::ERASED)->get()->map(static fn ($row) => (array) $row)->all())
+            ->toBe([['environment' => 'live', 'subscription_id' => 'sub_' . $user, 'revision' => 3]])
         ->and([pwSubjectRows($other), pwGroupsOf($other)])->toBe($otherBefore)
         ->and(pwListener()(['action' => 'find', 'subject' => ['user_id' => (string) $user], 'dry_run' => false]))->toBeNull();
 });
@@ -144,6 +144,8 @@ it('does not give an erased user back what a replayed order or allowance carried
         ->and($credits->revokeOrHold(new CreditRevocation('inv_1:downloads', $user, 'live', 2, 1, 1))['result'])->toBe(Credits::ERASED)
         ->and(PwState::$app->make(LevelGrants::class)->applySubscription(pwSubjectChange($user), Levels::fromConfig(pwSubjectLevels())->highest()->code))
             ->toBe(LevelGrants::EXISTING)
+        ->and(PwState::$app->make(LevelGrants::class)->seen(pwSubjectChange($user, 2)))->toBe(LevelGrants::STALE)
+        ->and(PwState::$app->make(LevelGrants::class)->applySubscription(pwSubjectChange($user, 2), 'member'))->toBe(LevelGrants::STALE)
         ->and(pwSubjectRows($user))->toBe(pwErased())
         ->and(pwGroupsOf($user))->toBe([]);
 });
