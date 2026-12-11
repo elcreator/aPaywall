@@ -49,6 +49,7 @@ php artisan migrate
 
 ## Documentation
 
+- [Configuration reference](docs/configuration.md)
 - [Features](docs/features.md)
 - [Snippets](docs/snippets.md)
 - [Changing levels from code](docs/levels.md)

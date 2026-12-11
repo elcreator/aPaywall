@@ -7,6 +7,7 @@ All notable changes to this package are recorded here. The format follows
 
 ### Changed
 
+- Docs: `docs/configuration.md` lists every option of the package and where it is set; a test keeps it complete.
 - README shortened to a pitch, features and install; the manuals moved to new `docs/` pages.
 
 ### Added
