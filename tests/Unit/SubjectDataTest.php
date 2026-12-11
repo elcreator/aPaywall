@@ -414,3 +414,52 @@ it('still answers a replayed change of an erased subscription after the user got
         ->and($grants->applySubscription(pwSubjectChange($user), Levels::fromConfig(pwSubjectLevels())->highest()->code))->toBe(LevelGrants::EXISTING)
         ->and(DB::table(LevelGrants::SOURCES)->where('user_id', $user)->value('subscription_id'))->toBe('sub_other');
 });
+
+/** Records lock names and statements on the credit and waiver tables, in the order they run, into $trace. */
+function pwLockTrace(array &$trace): void
+{
+    DB::listen(function ($query) use (&$trace): void {
+        $sql = strtolower($query->sql);
+
+        if (str_contains($sql, 'paywall_locks') && str_starts_with($sql, 'insert')) {
+            $trace = array_merge($trace, array_map(static fn ($name): string => str_starts_with((string) $name, 'allowance:') ? 'allowance' : (string) $name, $query->bindings));
+        } elseif (preg_match('/paywall_(credit_grants|credit_revocations|credit_pending_revocations|withdrawal_consents)/', $sql, $table)) {
+            $trace[] = 'table:' . $table[1];
+        }
+    });
+}
+
+it('takes the user\'s levels lock before the allowance lock and any credit row in every credit writer', function () {
+    pwShop(pwSubjectLevels());
+    $user = pwUser();
+    $credits = PwState::$app->make(Credits::class);
+    $calls = [
+        'grant' => static fn () => pwCredits($user, 3, 'lock:a'),
+        'hold' => static fn () => $credits->revokeOrHold(new CreditRevocation('lock:b', $user, 'live', 1, 1, 1)),
+        'grant with a held revocation' => static fn () => pwCredits($user, 3, 'lock:b'),
+        'revoke or hold' => static fn () => $credits->revokeOrHold(new CreditRevocation('lock:a', $user, 'live', 1, 1, 1)),
+        'revoke' => static fn () => $credits->revoke(new CreditRevocation('lock:a', $user, 'live', 2, 1, 1)),
+    ];
+    $trace = [];
+    pwLockTrace($trace);
+
+    foreach ($calls as $name => $call) {
+        $trace = [];
+        $call();
+
+        expect($trace[0] ?? null)->toBe('levels:' . $user, $name);
+    }
+
+    expect(DB::table(Credits::PENDING)->count())->toBe(0)
+        ->and(DB::table(Credits::REVOCATIONS)->where('user_id', $user)->count())->toBe(3);
+});
+
+it('takes the user\'s levels lock before it keeps a withdrawal waiver', function () {
+    $user = pwUser();
+    $trace = [];
+    pwLockTrace($trace);
+    PwState::$app->make(Consents::class)->record('scommerce', '9001', $user, 'v1', 14, ['COURSE-X'], '2026-12-01 10:00:00');
+
+    expect($trace[0] ?? null)->toBe('levels:' . $user)
+        ->and(PwState::$app->make(Consents::class)->forOrder('scommerce', '9001')['user_id'])->toBe($user);
+});

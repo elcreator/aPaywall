@@ -12,7 +12,9 @@ use Illuminate\Database\ConnectionInterface;
  * sorted by SKU (grants and credit spends), then a user's levels lock (level sources, also read by
  * every group change: CourseMembership::lock() takes it), then
  * (user, group) locks sorted by group id (course and level groups). An allowance lock (credit grants
- * and revocations of one allowance) is taken alone, before its grant row.
+ * and revocations of one allowance) comes right after the user's levels lock, with no group lock, and
+ * before its grant row. Every writer of a user's rows that an erasure deletes or anonymises holds that
+ * user's levels lock when it commits, so its rows land wholly before or after the erasure.
  */
 final class Locks
 {

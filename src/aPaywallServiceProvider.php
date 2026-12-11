@@ -429,7 +429,7 @@ class aPaywallServiceProvider extends ServiceProvider
             $app->make(Site::class),
         ));
         $app->singleton(WithdrawalSettings::class, static fn () => WithdrawalSettings::fromConfig((array) ($settings()['withdrawal'] ?? [])));
-        $app->singleton(Consents::class, static fn ($app) => new Consents($db($app)));
+        $app->singleton(Consents::class, static fn ($app) => new Consents($db($app), $app->make(Locks::class)));
         $app->singleton(SubjectData::class, static fn ($app) => new SubjectData(
             $db($app),
             $app->make(PurchaseReconciler::class),

@@ -511,7 +511,9 @@ it('serializes the grant and the revocation of one allowance on its lock', funct
 
     expect($locks)->toHaveCount(2)
         ->and($locks[0])->toBe($locks[1])
-        ->and($log[0])->toBe($locks[0])
+        // The user's levels lock comes first, as an erasure takes it (Support\Locks).
+        ->and($log[0])->toBe('lock:levels:' . $user)
+        ->and($log[1])->toBe($locks[0])
         ->and($log[array_search('insert:grants', $log->getArrayCopy(), true) - 1])->toBe($locks[0]);
 });
 

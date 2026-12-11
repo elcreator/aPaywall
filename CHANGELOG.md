@@ -21,7 +21,8 @@ All notable changes to this package are recorded here. The format follows
   rights and the memberships the package added, deletes rights and level sources, keeps a subscription's revision
   by subscription id without the user (new table `paywall_erased_subscriptions`), and keeps orders, credit records
   and withdrawal waivers without the user id. A credit revocation for an erased user's grant or held revocation is
-  answered `erased`; a held one still applies to a grant that arrives after the erasure
+  answered `erased`; a held one still applies to a grant that arrives after the erasure. Orders, credit grants,
+  revocations and spends and new waivers of the user run one by one with the erasure
   ([Data subjects](docs/privacy.md)).
 - Erasure audit: each erasure writes a `paywall_erasures` row (aFina's erasure id, actor, reason, kept waivers; no
   user id). An erasure that kept withdrawal waivers is listed in aFina's Reviews tab until the owner resolves it.
