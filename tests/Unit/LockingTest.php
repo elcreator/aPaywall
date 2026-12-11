@@ -3,6 +3,7 @@
 use Elcreator\aPaywall\Credits\Credits;
 use Elcreator\aPaywall\Purchases\Entitlements;
 use Elcreator\aPaywall\Purchases\PurchaseReconciler;
+use Elcreator\aPaywall\Support\Locks;
 use Illuminate\Support\Facades\DB;
 
 function pwLockReconciler(): PurchaseReconciler
@@ -200,3 +201,21 @@ it('serialises an order grant and a credit spend of one product, and keeps both 
         ->and(DB::table('paywall_entitlements')->where('sku', 'PACK-BETA')->whereNull('revoked_at')->value('origin'))->toBe('credit');
 });
 
+
+it('keeps allowance lock names within the lock column and distinct per environment and id', function () {
+    $long = str_repeat('a', 128);
+    $name = Locks::allowance('live', $long);
+
+    expect(strlen($name))->toBeLessThanOrEqual(96)
+        ->and(Locks::allowance('live', $long))->toBe($name)
+        ->and(Locks::allowance('test', $long))->not->toBe($name)
+        ->and(Locks::allowance('live', $long . 'b'))->not->toBe($name);
+
+    $locks = PwState::$app->make(Locks::class);
+    DB::transaction(function () use ($locks, $name): void {
+        $locks->take($name);
+        $locks->take($name);
+    });
+
+    expect(DB::table(Locks::TABLE)->where('name', $name)->count())->toBe(1);
+});

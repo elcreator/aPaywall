@@ -34,7 +34,8 @@ final class Locks
 
     public static function allowance(string $environment, string $allowanceId): string
     {
-        return 'allowance:' . $environment . ':' . $allowanceId;
+        // Ids run to 128 chars; a hash keeps the name inside the 96-char column.
+        return 'allowance:' . hash('sha256', $environment . "\0" . $allowanceId);
     }
 
     public static function spend(int $userId, string $sku): string
