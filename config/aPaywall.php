@@ -6,6 +6,10 @@
  * Override any key from `core/custom/config/cms/settings/aPaywall.php`.
  */
 return [
+    // Off: the access gate stays closed as for a visitor who has not paid, and payments that arrive as events still
+    // grant access. Nothing sells or manages: no checkout hooks, credit route, buy snippets, ads, MCP tools, commands.
+    'enabled' => (bool) env('APAYWALL_ENABLED', true),
+
     /*
      * Access levels, in any number and with any codes. Ordered by `rank` (unique integers); the
      * lowest is everyone's: visitors and readers without a level group. Every higher level is

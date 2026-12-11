@@ -7,6 +7,10 @@ All notable changes to this package are recorded here. The format follows
 
 ### Changed
 
+- The package switch is `enabled` (`APAYWALL_ENABLED`). Off, aPaywall keeps paid content closed and keeps granting
+  access for payments and renewals that arrive as events, and registers nothing that sells or manages (waiver field
+  and snippet, past-due notice, ads, MCP tools, commands). It still serves what was paid: the credit-spend route and
+  the `aPaywallDownloads` snippet stay, and the sCommerce checkout refuses any order with a paywall product.
 - Docs: `docs/configuration.md` lists every option of the package and where it is set; a test keeps it complete.
 - README shortened to a pitch, features and install; the manuals moved to new `docs/` pages.
 

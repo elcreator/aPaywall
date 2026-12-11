@@ -94,15 +94,27 @@ class aPaywallServiceProvider extends ServiceProvider
         }
     }
 
+    /** Snippets that stay when the package is off: the access gate and the downloads of what was paid; the rest sells or manages. */
+    public const GATE_SNIPPETS = ['aPaywallContent', 'aPaywallUpsell', 'aPaywallLock', 'aPaywallLevel', 'aPaywallDownloads'];
+
     public function register(): void
     {
         $this->mergeConfigFrom(dirname(__DIR__) . '/config/aPaywall.php', 'cms.settings.' . self::NAME);
 
         self::bind($this->app);
 
-        $this->commands([CheckCommand::class, TvCommand::class, BumpCommand::class, LevelCommand::class]);
+        if (self::enabled($this->app)) {
+            $this->commands([CheckCommand::class, TvCommand::class, BumpCommand::class, LevelCommand::class]);
+        }
 
+        // Also when off: a payment that arrives as an event still grants its access.
         self::subscribe($this->app);
+    }
+
+    /** The top-level `enabled` switch (APAYWALL_ENABLED). */
+    public static function enabled(Container $app): bool
+    {
+        return (bool) $app['config']->get('cms.settings.' . self::NAME . '.enabled', true);
     }
 
     public function boot(): void
@@ -110,8 +122,9 @@ class aPaywallServiceProvider extends ServiceProvider
         $this->loadMigrationsFrom(dirname(__DIR__) . '/database/migrations');
         $this->loadTranslationsFrom(dirname(__DIR__) . '/lang', self::NAME);
 
+        // Off, the access gate, the credit route, the downloads snippet and the checkout refusal stay: they serve what was paid.
         Listeners::register($this->app['events'], $this->app);
-        self::listenToShop($this->app['events'], $this->app);
+        self::listenToShop($this->app['events'], $this->app, self::enabled($this->app));
         $this->registerSnippets();
 
         if ($this->app->bound('router')) {
@@ -130,7 +143,7 @@ class aPaywallServiceProvider extends ServiceProvider
     {
         $registry = 'EvolutionCMS\eMCP\Services\ToolRegistry';
 
-        if (!(bool) $app['config']->get('cms.settings.' . self::NAME . '.mcp.enabled', true)
+        if (!self::enabled($app) || !(bool) $app['config']->get('cms.settings.' . self::NAME . '.mcp.enabled', true)
             || !interface_exists('EvolutionCMS\eMCP\Contracts\ToolProvider') || !class_exists($registry)
             // Compat, not AfinaTool: loading AfinaTool needs eMCP contracts that Compat::ensure() may still have to alias.
             || !class_exists('Elcreator\aFina\Mcp\Compat')) {
@@ -177,30 +190,47 @@ class aPaywallServiceProvider extends ServiceProvider
         }
     }
 
-    /** sCommerce checkout and order hooks, by event name: sCommerce classes are never loaded. */
-    public static function listenToShop(Dispatcher $events, Container $app): void
+    /**
+     * sCommerce checkout and order hooks, by event name: sCommerce classes are never loaded. Off
+     * (`$checkout` false), the waiver rules and the consent copy go, but the refusal of an order
+     * with a paywall product stays, and so do the order endings: a cancelled order must still take
+     * its access back.
+     */
+    public static function listenToShop(Dispatcher $events, Container $app, bool $checkout = true): void
     {
-        $events->listen('sCommerce.CheckoutValidationRules', static function ($payload) use ($app): void {
-            if (is_array($payload)) {
-                $app->make(CheckoutGuard::class)->rules($payload);
-            }
-        });
+        self::listenToCheckout($events, $app, $checkout);
+
+        // Also without aFina, and for a force-deleted order, whose row aFina can no longer read.
+        foreach (['sCommerce.OrderCancelled' => 'cancelled', 'sCommerce.OrderDeleted' => 'deleted'] as $event => $reason) {
+            $events->listen($event, static function ($payload) use ($app, $reason): void {
+                if (is_array($payload)) {
+                    $app->make(ShopOrderEvents::class)->ended($payload, $reason);
+                }
+            });
+        }
+    }
+
+    private static function listenToCheckout(Dispatcher $events, Container $app, bool $selling): void
+    {
+        if ($selling) {
+            $events->listen('sCommerce.CheckoutValidationRules', static function ($payload) use ($app): void {
+                if (is_array($payload)) {
+                    $app->make(CheckoutGuard::class)->rules($payload);
+                }
+            });
+        }
+
         // Refusals propagate on purpose: sCommerce answers them with the message and saves nothing.
         $events->listen('sCommerce.BeforeOrderCreate', static function ($payload) use ($app): void {
             if (is_array($payload)) {
                 $app->make(CheckoutGuard::class)->beforeCreate($payload);
             }
         });
-        $events->listen('sCommerce.OrderCreated', static function ($payload) use ($app): void {
-            if (is_array($payload)) {
-                $app->make(CheckoutGuard::class)->created($payload);
-            }
-        });
-        // Also without aFina, and for a force-deleted order, whose row aFina can no longer read.
-        foreach (['sCommerce.OrderCancelled' => 'cancelled', 'sCommerce.OrderDeleted' => 'deleted'] as $event => $reason) {
-            $events->listen($event, static function ($payload) use ($app, $reason): void {
+
+        if ($selling) {
+            $events->listen('sCommerce.OrderCreated', static function ($payload) use ($app): void {
                 if (is_array($payload)) {
-                    $app->make(ShopOrderEvents::class)->ended($payload, $reason);
+                    $app->make(CheckoutGuard::class)->created($payload);
                 }
             });
         }
@@ -391,6 +421,7 @@ class aPaywallServiceProvider extends ServiceProvider
             $app->make(Site::class),
             true,
             $app->make(ShopLines::class),
+            (bool) ($settings()['enabled'] ?? true),
         ));
         $app->singleton(ShopLines::class, static fn ($app) => new ShopLines($app));
         $app->singleton(WaiverField::class, static fn ($app) => new WaiverField(
@@ -453,7 +484,13 @@ class aPaywallServiceProvider extends ServiceProvider
 
     protected function registerSnippets(): void
     {
+        $enabled = self::enabled($this->app);
+
         foreach (self::snippets($this->app) as $name => $body) {
+            if (!$enabled && !in_array($name, self::GATE_SNIPPETS, true)) {
+                continue;
+            }
+
             evo()->addSnippet($name, $body, '');
         }
     }

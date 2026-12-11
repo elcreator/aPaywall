@@ -12,6 +12,7 @@ Route::middleware('web')->group(static function (): void {
         ->where('token', LinkSigner::PATTERN)
         ->name('aPaywall.download');
 
+    // Credits already bought are a paid entitlement: spent also when the package is off.
     Route::post('paywall/credit', static fn () => app(CreditController::class)(request()->all()))
         ->name('aPaywall.credit');
 });

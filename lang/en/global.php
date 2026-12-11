@@ -52,5 +52,6 @@ return [
     'withdrawal_label' => 'I want access to the digital content right away and acknowledge that I thereby lose my :days-day right of withdrawal.',
     'withdrawal_required' => 'Please confirm that you want the digital content right away and give up the :days-day right of withdrawal.',
     'withdrawal_unavailable' => 'This order cannot be placed right now. Please try again later.',
+    'selling_off' => 'Digital content cannot be bought right now. Please remove it from your order.',
     'checkout_sign_in' => 'Please sign in to buy digital content, so that it can be added to your account.',
 ];

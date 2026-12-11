@@ -47,6 +47,19 @@ php artisan migrate
 3. Set `pages.pricing` and `pages.login` (document ids or site paths), and make your `unauthorized_page` call
    `[!aPaywallUpsell!]`.
 
+## Turning the package off
+
+Set `APAYWALL_ENABLED=false` (config key `enabled`). Paid content stays closed: the access gate (the content, upsell,
+lock and level snippets, the session refresh, the page cache key and the download link check) works as before, so a
+visitor without the level sees the teaser and the upgrade block, never the full text. Selling is off: the sCommerce
+checkout refuses any order that contains a paywall product (so the shop never sells digital content without the
+withdrawal waiver), and there is no waiver field, waiver and past-due snippets, ads, MCP tools or console commands.
+What was paid is still granted: the aFina consumers that issue or renew access stay on, so a payment or a renewal
+published while the package is off is not lost; credits already bought can still be spent (`POST paywall/credit`) and
+the `aPaywallDownloads` snippet still lists downloads and the credit form. A cancelled or deleted order still takes
+its access back.
+For a staging copy of a site, set `APAYWALL_ENABLED=false`.
+
 ## Documentation
 
 - [Configuration reference](docs/configuration.md)
