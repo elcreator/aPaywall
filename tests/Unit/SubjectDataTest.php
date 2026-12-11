@@ -12,13 +12,14 @@ use Elcreator\aPaywall\Privacy\SubjectListener;
 use Elcreator\aPaywall\Purchases\Entitlements;
 use Elcreator\aPaywall\Purchases\PurchaseReconciler;
 use Elcreator\aPaywall\Subscriptions\LevelGrants;
+use Elcreator\aPaywall\Subscriptions\MembershipChange;
 use Elcreator\aPaywall\Withdrawal\Consents;
 use Elcreator\aPaywall\aPaywallServiceProvider;
 use Illuminate\Support\Facades\DB;
 
 /**
  * A user with a paid order (a course group and a pack), a waiver, download credits with one spent
- * on a course, a held and an applied credit revocation and a manual level.
+ * on a course, a held and an applied credit revocation, a manual level and a subscription level.
  */
 function pwSubject(string $order = '501', string $allowance = 'inv_1:downloads'): int
 {
@@ -31,8 +32,16 @@ function pwSubject(string $order = '501', string $allowance = 'inv_1:downloads')
     $app->make(Credits::class)->revokeOrHold(new CreditRevocation($allowance, $user, 'live', 1, 1, 1));
     $app->make(Credits::class)->revokeOrHold(new CreditRevocation('held:' . $allowance, $user, 'live', 1, 1, 1));
     $app->make(LevelGrants::class)->manual($user, Levels::fromConfig(pwSubjectLevels())->highest()->code, 'press', 'manager:1');
+    $app->make(LevelGrants::class)->applySubscription(pwSubjectChange($user), Levels::fromConfig(pwSubjectLevels())->highest()->code);
 
     return $user;
+}
+
+function pwSubjectChange(int $userId): MembershipChange
+{
+    $code = Levels::fromConfig(pwSubjectLevels())->highest()->code;
+
+    return new MembershipChange($userId, 'live', $code, 'plan_' . $code, false, 'renewed', 3, new DateTimeImmutable('2026-12-01 10:00:00'), null, 'sub_' . $userId);
 }
 
 function pwSubjectLevels(): array
@@ -50,6 +59,12 @@ function pwSubjectRows(int $userId): array
     }
 
     return $rows;
+}
+
+/** What an erasure leaves of pwSubject(): the subscription source's revision, no longer found as the user's. */
+function pwErased(): array
+{
+    return array_replace(array_fill_keys(SubjectData::tables(), 0), [LevelGrants::SOURCES => 1]);
 }
 
 function pwListener(): SubjectListener
@@ -83,7 +98,7 @@ it('finds and exports every row of the user, and only theirs', function () {
     $found = pwListener()(['action' => 'find', 'subject' => ['email' => null, 'user_id' => (string) $user, 'external_ids' => []], 'dry_run' => false]);
     $exported = pwListener()(['action' => 'export', 'subject' => ['email' => null, 'user_id' => (string) $user, 'external_ids' => []], 'dry_run' => false]);
 
-    expect($found)->toBe(['package' => 'aPaywall', 'locations' => SubjectData::tables(), 'found' => 10])
+    expect($found)->toBe(['package' => 'aPaywall', 'locations' => SubjectData::tables(), 'found' => 11])
         ->and(array_keys($exported['exported']))->toBe(SubjectData::tables())
         ->and(array_column($exported['exported'][Entitlements::TABLE], 'sku'))->toBe(['COURSE-X', 'PACK-ALPHA', 'COURSE-Y'])
         ->and(array_unique(array_merge(...array_values(array_map(static fn (array $rows) => array_column($rows, 'user_id'), $exported['exported'])))))->toBe([$user])
@@ -101,14 +116,16 @@ it('erases the user: rights and package memberships gone, records kept without t
     pwShared();
 
     expect(pwGroupsOf($user))->not->toBe([])
-        ->and(pwErase($user))->toBe(['package' => 'aPaywall', 'locations' => SubjectData::tables(), 'found' => 10, 'erased' => 10])
-        ->and(pwSubjectRows($user))->toBe(array_fill_keys(SubjectData::tables(), 0))
+        ->and(pwErase($user))->toBe(['package' => 'aPaywall', 'locations' => SubjectData::tables(), 'found' => 11, 'erased' => 11])
+        ->and(pwSubjectRows($user))->toBe(pwErased())
         ->and(pwGroupsOf($user))->toBe([])
         ->and(pwRevision($user))->toBeGreaterThan($revision)
         ->and(DB::table('paywall_orders')->where('order_id', '501')->first())->toMatchObject(['user_id' => 0, 'state' => 'revoked', 'reason' => 'erased'])
         ->and((array) DB::table('paywall_withdrawal_consents')->where('order_id', '501')->first(['user_id', 'text_version']))->toBe(['user_id' => 0, 'text_version' => 'v1'])
         ->and(DB::table('paywall_credit_grants')->where('allowance_id', 'inv_1:downloads')->first())->toMatchObject(['user_id' => 0, 'spent' => 1])
         ->and(DB::table('paywall_credit_revocations')->where('allowance_id', 'inv_1:downloads')->value('user_id'))->toBe(0)
+        ->and((array) DB::table('paywall_level_sources')->where('user_id', $user)->first(['source', 'ref', 'level', 'revision', 'subscription_id', 'reason']))
+            ->toBe(['source' => 'subscription', 'ref' => 'live', 'level' => null, 'revision' => 3, 'subscription_id' => '', 'reason' => 'erased'])
         ->and([pwSubjectRows($other), pwGroupsOf($other)])->toBe($otherBefore)
         ->and(pwListener()(['action' => 'find', 'subject' => ['user_id' => (string) $user], 'dry_run' => false]))->toBeNull();
 });
@@ -120,9 +137,14 @@ it('does not give an erased user back what a replayed order or allowance carried
     pwErase($user);
 
     PwState::$app->make(PurchaseReconciler::class)->apply(pwOrder($user, ['COURSE-X', 'PACK-ALPHA']));
+    $credits = PwState::$app->make(Credits::class);
 
     expect(pwCredits($user, 3))->toBeFalse()
-        ->and(pwSubjectRows($user))->toBe(array_fill_keys(SubjectData::tables(), 0))
+        ->and($credits->revokeOrHold(new CreditRevocation('inv_1:downloads', $user, 'live', 1, 1, 1))['result'])->toBe(Credits::ERASED)
+        ->and($credits->revokeOrHold(new CreditRevocation('inv_1:downloads', $user, 'live', 2, 1, 1))['result'])->toBe(Credits::ERASED)
+        ->and(PwState::$app->make(LevelGrants::class)->applySubscription(pwSubjectChange($user), Levels::fromConfig(pwSubjectLevels())->highest()->code))
+            ->toBe(LevelGrants::EXISTING)
+        ->and(pwSubjectRows($user))->toBe(pwErased())
         ->and(pwGroupsOf($user))->toBe([]);
 });
 
@@ -143,7 +165,7 @@ it('changes nothing on a dry run, and refuses an erase without actor and reason'
     pwShared();
     $subject = ['email' => null, 'user_id' => (string) $user, 'external_ids' => []];
 
-    expect(pwListener()(['action' => 'erase', 'subject' => $subject]))->toBe(['package' => 'aPaywall', 'locations' => SubjectData::tables(), 'found' => 10])
+    expect(pwListener()(['action' => 'erase', 'subject' => $subject]))->toBe(['package' => 'aPaywall', 'locations' => SubjectData::tables(), 'found' => 11])
         ->and(pwListener()(['action' => 'erase', 'subject' => $subject, 'dry_run' => true, 'actor' => 'a', 'reason' => 'b']))->not->toHaveKey('erased')
         ->and(fn () => pwListener()(['action' => 'erase', 'subject' => $subject, 'dry_run' => false, 'actor' => 'manager:1']))->toThrow(InvalidArgumentException::class)
         ->and([pwSubjectRows($user), pwGroupsOf($user)])->toBe($before);
@@ -157,8 +179,8 @@ it('answers export and erase only while aFina shares them, and names users by id
 
     expect($ask('export', (string) $user))->toBeNull()
         ->and($ask('erase', (string) $user))->toBeNull()
-        ->and($ask('find', (string) $user)['found'])->toBe(10)
-        ->and($ask('find', $user)['found'])->toBe(10)
+        ->and($ask('find', (string) $user)['found'])->toBe(11)
+        ->and($ask('find', $user)['found'])->toBe(11)
         ->and($ask('find', null))->toBeNull()
         ->and($ask('find', '0'))->toBeNull()
         ->and($ask('find', 'evo_user:' . $user))->toBeNull()
@@ -178,11 +200,11 @@ it('exports and erases through aFina with the package switched off', function ()
     $exported = $shared->ask('export', $subject, false);
     $erased = $shared->ask('erase', $subject, false, ['actor' => 'manager:1', 'reason' => 'Art. 17 request', 'erasure_id' => '7']);
 
-    expect($exported[0]['found'])->toBe(10)
+    expect($exported[0]['found'])->toBe(11)
         ->and($exported[0]['exported'][Entitlements::TABLE])->toHaveCount(3)
-        ->and($erased)->toBe([['package' => 'aPaywall', 'locations' => SubjectData::tables(), 'found' => 10, 'erased' => 10]])
+        ->and($erased)->toBe([['package' => 'aPaywall', 'locations' => SubjectData::tables(), 'found' => 11, 'erased' => 11]])
         ->and(PwState::$app->make(ReviewSources::class)->get(ErasureReviews::KEY))->toBeInstanceOf(ErasureReviews::class)
-        ->and(pwSubjectRows($user))->toBe(array_fill_keys(SubjectData::tables(), 0))
+        ->and(pwSubjectRows($user))->toBe(pwErased())
         ->and(pwGroupsOf($user))->toBe([]);
 });
 
@@ -200,7 +222,7 @@ it('keeps an audit row without the user, and a review while waivers are kept', f
     $items = $reviews->open(1);
 
     expect(array_column($audit, 'erasure_id'))->toBe(['7', '7'])
-        ->and($audit[0])->toMatchArray(['actor' => 'manager:1', 'reason' => 'Art. 17 request', 'rows' => 10, 'review' => null])
+        ->and($audit[0])->toMatchArray(['actor' => 'manager:1', 'reason' => 'Art. 17 request', 'erased_rows' => 11, 'review' => null])
         ->and($audit[0])->not->toHaveKey('user_id')
         ->and(json_decode($audit[0]['kept_waivers'], true))->toBe([['order_source' => 'scommerce', 'order_id' => '501', 'environment' => 'live']])
         ->and($audit[1]['kept_waivers'])->toBe('[]')

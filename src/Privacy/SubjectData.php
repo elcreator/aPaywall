@@ -11,6 +11,7 @@ use Elcreator\aPaywall\Purchases\PurchaseReconciler;
 use Elcreator\aPaywall\Subscriptions\LevelGrants;
 use Elcreator\aPaywall\Withdrawal\Consents;
 use Illuminate\Database\ConnectionInterface;
+use Illuminate\Database\Query\Builder;
 
 /**
  * Everything aPaywall holds about one web user, found, exported and erased by user id (the package
@@ -44,7 +45,7 @@ final class SubjectData
         $counts = [];
 
         foreach (self::tables() as $table) {
-            if ($userId > 0 && ($n = $this->db->table($table)->where('user_id', $userId)->count()) > 0) {
+            if ($userId > 0 && ($n = $this->rows($table, $userId)->count()) > 0) {
                 $counts[$table] = $n;
             }
         }
@@ -58,7 +59,7 @@ final class SubjectData
         $out = [];
 
         foreach (array_keys($this->count($userId)) as $table) {
-            $query = $this->db->table($table)->where('user_id', $userId);
+            $query = $this->rows($table, $userId);
 
             // The two tables without an id column are ordered by their primary key.
             foreach (match ($table) {
@@ -101,6 +102,8 @@ final class SubjectData
         }
 
         $this->db->transaction(function () use ($userId, $actor, $reason, $erasureId, $erased): void {
+            // Order rows first, as everywhere (Support\Locks); ended() above revoked them all.
+            $this->db->table(PurchaseOrders::TABLE)->where('user_id', $userId)->update(['user_id' => 0]);
             $waivers = $this->db->table(Consents::TABLE)->where('user_id', $userId)->orderBy('id')->get(['order_source', 'order_id', 'environment'])
                 ->map(static fn ($row): array => ['order_source' => (string) $row->order_source, 'order_id' => (string) $row->order_id, 'environment' => (string) $row->environment])
                 ->all();
@@ -112,7 +115,13 @@ final class SubjectData
             $locked = $this->membership->lock($userId, array_values(array_unique(array_map('strval', $groups))), false);
 
             // Without a right or a level left, sync() leaves every membership the package added, never an admin's.
-            $this->db->table(LevelGrants::SOURCES)->where('user_id', $userId)->delete();
+            $this->db->table(LevelGrants::SOURCES)->where('user_id', $userId)->where('source', '!=', LevelGrants::SUBSCRIPTION)->delete();
+            // A subscription source keeps only its environment and revision: a redelivered change of that revision or
+            // an older one then gives nothing back (LevelGrants::applySubscription()).
+            $this->db->table(LevelGrants::SOURCES)->where('user_id', $userId)->where('source', LevelGrants::SUBSCRIPTION)->update([
+                'level' => null, 'past_due' => false, 'access_until' => null, 'reason' => self::REASON, 'note' => '', 'actor' => '',
+                'subscription_id' => '', 'plan_code' => '', 'changed_at' => null, 'updated_at' => date('Y-m-d H:i:s'),
+            ]);
             $this->db->table(Entitlements::TABLE)->where('user_id', $userId)->whereNull('revoked_at')
                 ->update(['revoked_at' => date('Y-m-d H:i:s'), 'revoke_reason' => self::REASON]);
 
@@ -120,11 +129,11 @@ final class SubjectData
                 $this->membership->sync($userId, $group);
             }
 
-            foreach (self::DELETED as $table) {
+            foreach (array_diff(self::DELETED, [LevelGrants::SOURCES]) as $table) {
                 $this->db->table($table)->where('user_id', $userId)->delete();
             }
 
-            foreach (self::ANONYMISED as $table) {
+            foreach (array_diff(self::ANONYMISED, [PurchaseOrders::TABLE]) as $table) {
                 $this->db->table($table)->where('user_id', $userId)->update(['user_id' => 0]);
             }
 
@@ -134,7 +143,7 @@ final class SubjectData
                 'erasure_id' => mb_substr((string) $erasureId, 0, 64),
                 'actor' => mb_substr(trim($actor), 0, 64),
                 'reason' => mb_substr(trim($reason), 0, 191),
-                'rows' => $erased,
+                'erased_rows' => $erased,
                 'kept_waivers' => json_encode($waivers, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
                 'created_at' => date('Y-m-d H:i:s'),
             ]);
@@ -147,6 +156,15 @@ final class SubjectData
     public static function tables(): array
     {
         return array_merge(self::DELETED, self::ANONYMISED);
+    }
+
+    /** The user's rows of a table; an erased subscription source (its revision only) is no longer the user's data. */
+    private function rows(string $table, int $userId): Builder
+    {
+        $query = $this->db->table($table)->where('user_id', $userId);
+
+        return $table !== LevelGrants::SOURCES ? $query
+            : $query->where(static fn (Builder $q) => $q->whereNotNull('level')->orWhere('reason', '!=', self::REASON));
     }
 
     /** @return list<array{0: string, 1: string, 2: string}> the user's orders: source, id, environment */

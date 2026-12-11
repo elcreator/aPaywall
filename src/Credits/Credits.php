@@ -26,6 +26,8 @@ final class Credits
     public const EXISTING = 'existing';
     public const NO_GRANT = 'no_grant';
     public const PENDING_RESULT = 'pending';
+    /** The grant's user was erased (user id 0): a revocation changes nothing and is not held for anyone. */
+    public const ERASED = 'erased';
 
     public const SPENT = 'spent';
     public const GUEST = 'guest';
@@ -97,7 +99,7 @@ final class Credits
      * so a grant never scans the held revocations between the check and the hold; the recheck after holding
      * covers a grant that slipped in anyway.
      *
-     * @return array{result: string, asked: int, revoked: int} result is REVOKED, EXISTING or PENDING_RESULT
+     * @return array{result: string, asked: int, revoked: int} result is REVOKED, EXISTING, ERASED or PENDING_RESULT
      */
     public function revokeOrHold(CreditRevocation $revocation): array
     {
@@ -142,13 +144,17 @@ final class Credits
      * environment, revision). What was spent stays spent and the balance never goes below 0. Both numbers are
      * recorded; a revocation of a grant that is not here (yet) records nothing (see holdRevocation).
      *
-     * @return array{result: string, asked: int, revoked: int} result is REVOKED, EXISTING or NO_GRANT
+     * @return array{result: string, asked: int, revoked: int} result is REVOKED, EXISTING, ERASED or NO_GRANT
      */
     public function revoke(CreditRevocation $revocation): array
     {
         return $this->db->transaction(function () use ($revocation): array {
             $grant = $this->db->table(self::TABLE)->where('allowance_id', $revocation->allowanceId)->where('environment', $revocation->environment)
                 ->lockForUpdate()->first();
+
+            if ($grant !== null && (int) $grant->user_id === 0) {
+                return ['result' => self::ERASED, 'asked' => $revocation->asked, 'revoked' => 0];
+            }
 
             if ($grant === null || (int) $grant->user_id !== $revocation->userId) {
                 return ['result' => self::NO_GRANT, 'asked' => $revocation->asked, 'revoked' => 0];

@@ -17,7 +17,7 @@ return new class extends Migration
                 $table->string('erasure_id', 64)->default('');
                 $table->string('actor', 64);
                 $table->string('reason', 191);
-                $table->unsignedInteger('rows')->default(0);
+                $table->unsignedInteger('erased_rows')->default(0);
                 // JSON list of the orders whose withdrawal waivers were kept: source, id, environment.
                 $table->text('kept_waivers');
                 $table->timestamp('created_at')->nullable();
