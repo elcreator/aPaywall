@@ -307,8 +307,8 @@ it('gives up without anonymising anything while orders keep arriving during the 
 
     expect(fn () => PwState::$app->make(SubjectData::class)->erase($user, 'manager:1', 'Art. 17 request'))->toThrow(RuntimeException::class)
         ->and(DB::table(SubjectData::ERASURES)->count())->toBe(0)
-        ->and(pwSubjectRows($user)[Consents::TABLE])->toBe($before[Consents::TABLE])
-        ->and(pwSubjectRows($user)[LevelGrants::SOURCES])->toBe($before[LevelGrants::SOURCES]);
+        ->and(DB::table('paywall_orders')->where('order_id', '501')->value('state'))->toBe('granted')
+        ->and(array_diff_key(pwSubjectRows($user), [Entitlements::TABLE => 0, 'paywall_orders' => 0]))->toBe(array_diff_key($before, [Entitlements::TABLE => 0, 'paywall_orders' => 0]));
 });
 
 it('does not hold a redelivered revocation for an erased user whose grant never came', function () {
@@ -374,4 +374,27 @@ it('spends nothing of a grant anonymised by an erasure that ran after the spend 
         // The aborted spend rolls back the erasure nested in it here; what counts is that nothing was spent or granted.
         ->and(DB::table(Credits::TABLE)->where('allowance_id', 'inv_1:downloads')->value('spent'))->toBe(0)
         ->and(DB::table(Entitlements::TABLE)->count())->toBe(0);
+});
+
+it('leaves every order and right in place when the erasure fails, and finishes on a retry', function () {
+    pwShop(pwSubjectLevels());
+    $user = pwSubject();
+    $before = [pwSubjectRows($user), pwGroupsOf($user), DB::table('paywall_orders')->where('order_id', '501')->value('state')];
+    $fail = true;
+
+    DB::listen(function ($query) use (&$fail): void {
+        if ($fail && str_starts_with(strtolower($query->sql), 'insert') && str_contains($query->sql, SubjectData::ERASURES)) {
+            throw new RuntimeException('audit insert failed');
+        }
+    });
+
+    expect(fn () => PwState::$app->make(SubjectData::class)->erase($user, 'manager:1', 'Art. 17 request'))->toThrow(RuntimeException::class, 'audit insert failed')
+        ->and([pwSubjectRows($user), pwGroupsOf($user), DB::table('paywall_orders')->where('order_id', '501')->value('state')])->toBe($before)
+        ->and(DB::table(Entitlements::TABLE)->where('user_id', $user)->whereNotNull('revoked_at')->count())->toBe(0);
+
+    $fail = false;
+
+    expect(PwState::$app->make(SubjectData::class)->erase($user, 'manager:1', 'Art. 17 request'))->toBe(11)
+        ->and(pwSubjectRows($user))->toBe(pwErased())
+        ->and(DB::table('paywall_orders')->where('order_id', '501')->first())->toMatchObject(['user_id' => 0, 'state' => 'revoked', 'reason' => 'erased']);
 });

@@ -34,6 +34,7 @@ final class SubjectData
     public function __construct(
         private readonly ConnectionInterface $db,
         private readonly PurchaseReconciler $reconciler,
+        private readonly PurchaseOrders $orders,
         private readonly CourseMembership $membership,
         private readonly AccessRevision $revisions,
     ) {
@@ -77,8 +78,8 @@ final class SubjectData
     }
 
     /**
-     * Takes back every right of the user, then deletes or anonymises their rows. Each order ends as a
-     * cancellation would, so a replayed paid event grants nothing again.
+     * Takes back every right of the user, then deletes or anonymises their rows, in one transaction: a failed
+     * erasure changes nothing. Each order ends as a cancellation would, so a replayed paid event grants nothing again.
      *
      * @param string|null $erasureId aFina's erasure id, kept in the audit row
      * @return int rows deleted or anonymised
@@ -89,30 +90,28 @@ final class SubjectData
             throw new \InvalidArgumentException('Erasure needs an actor and a reason.');
         }
 
-        // Every row counted here is deleted or anonymised below; a membership release also drops some on its own.
-        $erased = array_sum($this->count($userId));
-
-        if ($erased === 0) {
+        if ($this->count($userId) === []) {
             return 0;
         }
 
-        $ended = [];
-
         for ($attempt = 1; ; $attempt++) {
-            $late = array_diff_key($this->orders($userId), $ended);
+            // Read before the transaction: their order rows have to be locked before the user's locks.
+            $orders = $this->orders($userId);
+            $this->db->beginTransaction();
 
-            // A late order's rows are counted on their own: ended() of the previous pass may have dropped counted rows.
-            if ($attempt > 1) {
-                $erased += $this->orderRows($userId, $late);
+            try {
+                if (($erased = $this->wipe($userId, $actor, $reason, $erasureId, $orders)) === null) {
+                    $this->db->rollBack();
+                } else {
+                    $this->db->commit();
+                }
+            } catch (\Throwable $e) {
+                $this->db->rollBack();
+
+                throw $e;
             }
 
-            // One transaction per order: each takes its order row before the user's locks (Support\Locks order).
-            foreach ($late as $key => [$source, $orderId, $environment]) {
-                $this->reconciler->ended($source, $orderId, $environment, self::REASON);
-                $ended[$key] = true;
-            }
-
-            if ($this->db->transaction(fn (): bool => $this->wipe($userId, $actor, $reason, $erasureId, $erased, $ended))) {
+            if ($erased !== null) {
                 return $erased;
             }
 
@@ -123,21 +122,35 @@ final class SubjectData
     }
 
     /**
-     * Deletes or anonymises the user's rows once every order of theirs is ended.
+     * Ends the user's orders, then deletes or anonymises their rows. Call inside a transaction.
      *
-     * @param array<string, true> $ended keys of the orders ended before
-     * @return bool false, with nothing changed, when an order was granted after the orders were read
+     * @param array<string, array{0: string, 1: string, 2: string}> $orders the user's orders, read before the transaction
+     * @return int|null rows deleted or anonymised; null when the user's orders changed since they were read
      */
-    private function wipe(int $userId, string $actor, string $reason, ?string $erasureId, int $erased, array $ended): bool
+    private function wipe(int $userId, string $actor, string $reason, ?string $erasureId, array $orders): ?int
     {
-        // Order rows first, as everywhere (Support\Locks), then the levels lock every grant and group change takes:
-        // what is read below can no longer change until the commit.
+        // Order rows first, as everywhere (Support\Locks), then the levels lock every grant, spend and group change
+        // takes: what is read below can no longer change until the commit.
+        ksort($orders, SORT_STRING);
+
+        foreach ($orders as [$source, $orderId, $environment]) {
+            $this->orders->lock($source, $orderId, $environment, 0);
+        }
+
         $this->db->table(PurchaseOrders::TABLE)->where('user_id', $userId)->lockForUpdate()->get(['order_id']);
         $this->membership->lock($userId, [], false);
+        $current = $this->orders($userId);
+        ksort($current, SORT_STRING);
 
-        // Granted since the orders were read: it is ended first, as a cancellation would, so its replay grants nothing.
-        if (array_diff_key($this->orders($userId), $ended) !== []) {
-            return false;
+        if (array_keys($current) !== array_keys($orders)) {
+            return null;
+        }
+
+        // Every row counted here is deleted or anonymised below; a membership release also drops some on its own.
+        $erased = array_sum($this->count($userId));
+
+        foreach ($orders as [$source, $orderId, $environment]) {
+            $this->reconciler->ended($source, $orderId, $environment, self::REASON);
         }
 
         $this->db->table(PurchaseOrders::TABLE)->where('user_id', $userId)->update(['user_id' => 0]);
@@ -185,7 +198,7 @@ final class SubjectData
             'created_at' => date('Y-m-d H:i:s'),
         ]);
 
-        return true;
+        return $erased;
     }
 
     /** @return list<string> */
@@ -201,20 +214,6 @@ final class SubjectData
 
         return $table !== LevelGrants::SOURCES ? $query
             : $query->where(static fn (Builder $q) => $q->whereNotNull('level')->orWhere('reason', '!=', self::REASON));
-    }
-
-    /** @param array<string, array{0: string, 1: string, 2: string}> $orders */
-    private function orderRows(int $userId, array $orders): int
-    {
-        $rows = 0;
-
-        foreach ($orders as [$source, $orderId, $environment]) {
-            $key = ['order_source' => $source, 'order_id' => $orderId, 'environment' => $environment];
-            $rows += $this->db->table(PurchaseOrders::TABLE)->where($key)->where('user_id', $userId)->count()
-                + $this->db->table(Entitlements::TABLE)->where($key)->where('user_id', $userId)->where('origin', Entitlements::ORDER)->count();
-        }
-
-        return $rows;
     }
 
     /** @return array<string, array{0: string, 1: string, 2: string}> the user's orders by key: source, id, environment */

@@ -433,6 +433,7 @@ class aPaywallServiceProvider extends ServiceProvider
         $app->singleton(SubjectData::class, static fn ($app) => new SubjectData(
             $db($app),
             $app->make(PurchaseReconciler::class),
+            $app->make(PurchaseOrders::class),
             $app->make(CourseMembership::class),
             $app->make(AccessRevision::class),
         ));
