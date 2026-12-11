@@ -455,6 +455,7 @@ it('takes the user\'s levels lock before the allowance lock and any credit row i
 });
 
 it('takes the user\'s levels lock before it keeps a withdrawal waiver', function () {
+    pwShop(pwSubjectLevels());
     $user = pwUser();
     $trace = [];
     pwLockTrace($trace);
