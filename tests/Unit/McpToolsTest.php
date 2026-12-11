@@ -154,3 +154,12 @@ it('masks e-mail addresses down to their first letters and top-level domain', fu
     'not an address' => ['jane', '***'],
     'empty' => ['', ''],
 ]);
+
+it('registers no tools while the package is off', function () {
+    $registry = new EvolutionCMS\eMCP\Services\ToolRegistry();
+    PwState::$app->instance(EvolutionCMS\eMCP\Services\ToolRegistry::class, $registry);
+    PwState::$app['config']->set('cms.settings.aPaywall.enabled', false);
+
+    expect(aPaywallServiceProvider::registerMcpTools(PwState::$app))->toBeFalse()
+        ->and($registry->toolsFor('content'))->toBe([]);
+});

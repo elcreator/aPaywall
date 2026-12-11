@@ -13,7 +13,7 @@ permission of its own. Everything is set in files:
 |---|---|
 | `config/aPaywall.php` of the package | the defaults, merged under `cms.settings.aPaywall` |
 | `core/custom/config/cms/settings/aPaywall.php` | your overrides; return only the top-level keys you change (see below) |
-| Environment variables | four keys, read by `config/aPaywall.php` with `env()` |
+| Environment variables | five keys, read by `config/aPaywall.php` with `env()` |
 | Snippet parameters | per call, see [Snippets](snippets.md) |
 | Manager: template variable | the access level TV of each document (name from `tv`) |
 
@@ -21,7 +21,7 @@ Precedence, highest first:
 
 1. A snippet parameter on the call (`&level`, `&teaser`, `&paragraphs`, `&hide_from`).
 2. The override file in `core/custom`.
-3. The environment variable, for the four keys marked below. The default of the key is `env('NAME', '')`, so a
+3. The environment variable, for the five keys marked below. The default of the key is `env('NAME', '')`, so a
    value in the override file replaces the variable.
 4. The default in `config/aPaywall.php`.
 
@@ -39,12 +39,15 @@ with a long-lived opcache, Swoole or similar). If you cache the configuration, r
 
 | Variable | Config key | Default | Meaning |
 |---|---|---|---|
+| `APAYWALL_ENABLED` | `enabled` | `true` | When `false`, aPaywall does not sell and does not manage, but keeps the gate: paid content stays closed and what was paid is still granted. See [Turning the package off](../README.md#turning-the-package-off). |
 | `APAYWALL_PRICING_PAGE` | `pages.pricing` | empty | Document id or path of the pricing page. |
 | `APAYWALL_LOGIN_PAGE` | `pages.login` | empty | Document id or path of the sign-in page. |
 | `APAYWALL_DOWNLOAD_KEY` | `downloads.key` | empty | Key that signs download links. |
 | `APAYWALL_BILLING_PAGE` | `subscriptions.billing_page` | empty | Page for updating the payment method. |
 
 ## Levels and content
+
+The switch `enabled` (`APAYWALL_ENABLED`, bool, `true`) is in the [environment table](#environment-variables).
 
 All set in the override file. See [Features](features.md) and [Snippets](snippets.md).
 

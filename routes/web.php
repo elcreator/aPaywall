@@ -12,6 +12,9 @@ Route::middleware('web')->group(static function (): void {
         ->where('token', LinkSigner::PATTERN)
         ->name('aPaywall.download');
 
-    Route::post('paywall/credit', static fn () => app(CreditController::class)(request()->all()))
-        ->name('aPaywall.credit');
+    // Spending a credit is part of the sale: off, only the download route (the gate) stays.
+    if (config('cms.settings.aPaywall.enabled', true)) {
+        Route::post('paywall/credit', static fn () => app(CreditController::class)(request()->all()))
+            ->name('aPaywall.credit');
+    }
 });

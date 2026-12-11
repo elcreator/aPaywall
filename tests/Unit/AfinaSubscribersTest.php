@@ -533,3 +533,12 @@ it('refuses a broken AllowanceRevoked', function () {
 
     expect(fn () => pwDeliver(pwRevocationEvent(pwRevocation(pwUser(), 0, 1)), PW_CREDITS))->toThrow(PermanentIntegrationException::class, '/revision');
 });
+
+it('still grants access for a paid order while the package is off', function () {
+    $shop = pwAfina(['enabled' => false]);
+    $buyer = pwUser();
+    pwSnapshot($shop, $buyer, ['COURSE-X']);
+
+    expect(pwDeliver(pwPayment(PaymentCaptured::TYPE))->receipt)->toBe(['granted' => 1, 'existing' => 0, 'revoked' => 0])
+        ->and(pwGroupsOf($buyer))->toBe(['Course X readers']);
+});
