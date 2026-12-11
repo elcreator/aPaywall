@@ -240,3 +240,73 @@ it('keeps an audit row without the user, and a review while waivers are kept', f
         ->and(fn () => $reviews->dismiss($items[0]->id, 'manager:1', 'again'))->toThrow(ReviewException::class)
         ->and(fn () => $reviews->resolve('x', 'manager:1', 'no'))->toThrow(ReviewException::class);
 });
+
+it('ends an order granted while the erasure runs before it anonymises it', function () {
+    pwShop(pwSubjectLevels());
+    $user = pwSubject();
+    pwShared();
+    $fired = false;
+
+    // A paid order lands right after the erasure read the user's orders.
+    DB::listen(function ($query) use (&$fired, $user): void {
+        if (!$fired && DB::transactionLevel() === 0 && str_starts_with(strtolower($query->sql), 'select') && str_contains($query->sql, 'paywall_entitlements')
+            && str_contains($query->sql, 'origin')) {
+            $fired = true;
+            PwState::$app->make(PurchaseReconciler::class)->apply(pwOrder($user, ['COURSE-Y'], id: '503'));
+        }
+    });
+
+    $erased = pwErase($user)['erased'];
+    PwState::$app->make(PurchaseReconciler::class)->apply(pwOrder($user, ['COURSE-Y'], id: '503'));
+
+    expect($fired)->toBeTrue()
+        ->and(DB::table('paywall_orders')->where('order_id', '503')->first())->toMatchObject(['user_id' => 0, 'state' => 'revoked', 'reason' => 'erased'])
+        ->and($erased)->toBe(13)
+        ->and(pwSubjectRows($user))->toBe(pwErased())
+        ->and(pwGroupsOf($user))->toBe([]);
+});
+
+it('removes a level membership granted while the erasure reads the groups', function () {
+    pwShop(pwSubjectLevels());
+    $user = pwUser();
+    pwCredits($user, 3);
+    pwShared();
+    $armed = $fired = false;
+
+    // A manager gives a level between the erasure's first order statement and its next lock.
+    DB::listen(function ($query) use (&$armed, &$fired, $user): void {
+        $sql = strtolower($query->sql);
+
+        if (DB::transactionLevel() > 0 && str_contains($sql, 'paywall_orders')) {
+            $armed = true;
+        } elseif ($armed && !$fired && str_starts_with($sql, 'insert') && str_contains($sql, 'paywall_locks')) {
+            $fired = true;
+            PwState::$app->make(LevelGrants::class)->manual($user, 'member', 'press', 'manager:1');
+        }
+    });
+
+    pwErase($user);
+
+    expect($fired)->toBeTrue()
+        ->and(pwGroupsOf($user))->toBe([])
+        ->and(pwSubjectRows($user))->toBe(array_fill_keys(SubjectData::tables(), 0));
+});
+
+it('gives up, changing nothing, while orders keep arriving during the erasure', function () {
+    pwShop(pwSubjectLevels());
+    $user = pwSubject();
+    $before = pwSubjectRows($user);
+    $next = 600;
+
+    DB::listen(function ($query) use (&$next, $user): void {
+        if (DB::transactionLevel() === 0 && str_starts_with(strtolower($query->sql), 'select') && str_contains($query->sql, 'paywall_entitlements')
+            && str_contains($query->sql, 'origin')) {
+            PwState::$app->make(PurchaseReconciler::class)->apply(pwOrder($user, ['COURSE-Y'], id: (string) $next++));
+        }
+    });
+
+    expect(fn () => PwState::$app->make(SubjectData::class)->erase($user, 'manager:1', 'Art. 17 request'))->toThrow(RuntimeException::class)
+        ->and(DB::table(SubjectData::ERASURES)->count())->toBe(0)
+        ->and(pwSubjectRows($user)[Consents::TABLE])->toBe($before[Consents::TABLE])
+        ->and(pwSubjectRows($user)[LevelGrants::SOURCES])->toBe($before[LevelGrants::SOURCES]);
+});

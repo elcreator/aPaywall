@@ -96,60 +96,93 @@ final class SubjectData
             return 0;
         }
 
-        // One transaction per order: each takes its order row before the user's locks (Support\Locks order).
-        foreach ($this->orders($userId) as [$source, $orderId, $environment]) {
-            $this->reconciler->ended($source, $orderId, $environment, self::REASON);
+        $ended = [];
+
+        for ($attempt = 1; ; $attempt++) {
+            if ($attempt > 1) {
+                $erased = array_sum($this->count($userId));
+            }
+
+            // One transaction per order: each takes its order row before the user's locks (Support\Locks order).
+            foreach (array_diff_key($this->orders($userId), $ended) as $key => [$source, $orderId, $environment]) {
+                $this->reconciler->ended($source, $orderId, $environment, self::REASON);
+                $ended[$key] = true;
+            }
+
+            if ($this->db->transaction(fn (): bool => $this->wipe($userId, $actor, $reason, $erasureId, $erased, $ended))) {
+                return $erased;
+            }
+
+            if ($attempt >= 3) {
+                throw new \RuntimeException('Orders of the user kept arriving during the erasure; run it again.');
+            }
+        }
+    }
+
+    /**
+     * Deletes or anonymises the user's rows once every order of theirs is ended.
+     *
+     * @param array<string, true> $ended keys of the orders ended before
+     * @return bool false, with nothing changed, when an order was granted after the orders were read
+     */
+    private function wipe(int $userId, string $actor, string $reason, ?string $erasureId, int $erased, array $ended): bool
+    {
+        // Order rows first, as everywhere (Support\Locks), then the levels lock every grant and group change takes:
+        // what is read below can no longer change until the commit.
+        $this->db->table(PurchaseOrders::TABLE)->where('user_id', $userId)->lockForUpdate()->get(['order_id']);
+        $this->membership->lock($userId, [], false);
+
+        // Granted since the orders were read: it is ended first, as a cancellation would, so its replay grants nothing.
+        if (array_diff_key($this->orders($userId), $ended) !== []) {
+            return false;
         }
 
-        $this->db->transaction(function () use ($userId, $actor, $reason, $erasureId, $erased): void {
-            // Order rows first, as everywhere (Support\Locks); ended() above revoked them all.
-            $this->db->table(PurchaseOrders::TABLE)->where('user_id', $userId)->update(['user_id' => 0]);
-            $waivers = $this->db->table(Consents::TABLE)->where('user_id', $userId)->orderBy('id')->get(['order_source', 'order_id', 'environment'])
-                ->map(static fn ($row): array => ['order_source' => (string) $row->order_source, 'order_id' => (string) $row->order_id, 'environment' => (string) $row->environment])
-                ->all();
+        $this->db->table(PurchaseOrders::TABLE)->where('user_id', $userId)->update(['user_id' => 0]);
+        $waivers = $this->db->table(Consents::TABLE)->where('user_id', $userId)->orderBy('id')->get(['order_source', 'order_id', 'environment'])
+            ->map(static fn ($row): array => ['order_source' => (string) $row->order_source, 'order_id' => (string) $row->order_id, 'environment' => (string) $row->environment])
+            ->all();
 
-            $groups = array_merge(
-                $this->db->table(Entitlements::TABLE)->where('user_id', $userId)->where('group_name', '!=', '')->pluck('group_name')->all(),
-                $this->db->table(LevelGrants::GROUPS)->where('user_id', $userId)->pluck('group_name')->all(),
-            );
-            $locked = $this->membership->lock($userId, array_values(array_unique(array_map('strval', $groups))), false);
+        $groups = array_merge(
+            $this->db->table(Entitlements::TABLE)->where('user_id', $userId)->where('group_name', '!=', '')->pluck('group_name')->all(),
+            $this->db->table(LevelGrants::GROUPS)->where('user_id', $userId)->pluck('group_name')->all(),
+        );
+        $locked = $this->membership->lock($userId, array_values(array_unique(array_map('strval', $groups))), false);
 
-            // Without a right or a level left, sync() leaves every membership the package added, never an admin's.
-            $this->db->table(LevelGrants::SOURCES)->where('user_id', $userId)->where('source', '!=', LevelGrants::SUBSCRIPTION)->delete();
-            // A subscription source keeps only its environment and revision: a redelivered change of that revision or
-            // an older one then gives nothing back (LevelGrants::applySubscription()).
-            $this->db->table(LevelGrants::SOURCES)->where('user_id', $userId)->where('source', LevelGrants::SUBSCRIPTION)->update([
-                'level' => null, 'past_due' => false, 'access_until' => null, 'reason' => self::REASON, 'note' => '', 'actor' => '',
-                'subscription_id' => '', 'plan_code' => '', 'changed_at' => null, 'updated_at' => date('Y-m-d H:i:s'),
-            ]);
-            $this->db->table(Entitlements::TABLE)->where('user_id', $userId)->whereNull('revoked_at')
-                ->update(['revoked_at' => date('Y-m-d H:i:s'), 'revoke_reason' => self::REASON]);
+        // Without a right or a level left, sync() leaves every membership the package added, never an admin's.
+        $this->db->table(LevelGrants::SOURCES)->where('user_id', $userId)->where('source', '!=', LevelGrants::SUBSCRIPTION)->delete();
+        // A subscription source keeps only its environment and revision: a redelivered change of that revision or
+        // an older one then gives nothing back (LevelGrants::applySubscription()).
+        $this->db->table(LevelGrants::SOURCES)->where('user_id', $userId)->where('source', LevelGrants::SUBSCRIPTION)->update([
+            'level' => null, 'past_due' => false, 'access_until' => null, 'reason' => self::REASON, 'note' => '', 'actor' => '',
+            'subscription_id' => '', 'plan_code' => '', 'changed_at' => null, 'updated_at' => date('Y-m-d H:i:s'),
+        ]);
+        $this->db->table(Entitlements::TABLE)->where('user_id', $userId)->whereNull('revoked_at')
+            ->update(['revoked_at' => date('Y-m-d H:i:s'), 'revoke_reason' => self::REASON]);
 
-            foreach ($locked as $group) {
-                $this->membership->sync($userId, $group);
-            }
+        foreach ($locked as $group) {
+            $this->membership->sync($userId, $group);
+        }
 
-            foreach (array_diff(self::DELETED, [LevelGrants::SOURCES]) as $table) {
-                $this->db->table($table)->where('user_id', $userId)->delete();
-            }
+        foreach (array_diff(self::DELETED, [LevelGrants::SOURCES]) as $table) {
+            $this->db->table($table)->where('user_id', $userId)->delete();
+        }
 
-            foreach (array_diff(self::ANONYMISED, [PurchaseOrders::TABLE]) as $table) {
-                $this->db->table($table)->where('user_id', $userId)->update(['user_id' => 0]);
-            }
+        foreach (array_diff(self::ANONYMISED, [PurchaseOrders::TABLE]) as $table) {
+            $this->db->table($table)->where('user_id', $userId)->update(['user_id' => 0]);
+        }
 
-            $this->revisions->bump($userId);
-            // A kept waiver is an open review (ErasureReviews) until the owner's retention period is dealt with.
-            $this->db->table(self::ERASURES)->insert([
-                'erasure_id' => mb_substr((string) $erasureId, 0, 64),
-                'actor' => mb_substr(trim($actor), 0, 64),
-                'reason' => mb_substr(trim($reason), 0, 191),
-                'erased_rows' => $erased,
-                'kept_waivers' => json_encode($waivers, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
-                'created_at' => date('Y-m-d H:i:s'),
-            ]);
-        });
+        $this->revisions->bump($userId);
+        // A kept waiver is an open review (ErasureReviews) until the owner's retention period is dealt with.
+        $this->db->table(self::ERASURES)->insert([
+            'erasure_id' => mb_substr((string) $erasureId, 0, 64),
+            'actor' => mb_substr(trim($actor), 0, 64),
+            'reason' => mb_substr(trim($reason), 0, 191),
+            'erased_rows' => $erased,
+            'kept_waivers' => json_encode($waivers, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
+            'created_at' => date('Y-m-d H:i:s'),
+        ]);
 
-        return $erased;
+        return true;
     }
 
     /** @return list<string> */
@@ -167,7 +200,7 @@ final class SubjectData
             : $query->where(static fn (Builder $q) => $q->whereNotNull('level')->orWhere('reason', '!=', self::REASON));
     }
 
-    /** @return list<array{0: string, 1: string, 2: string}> the user's orders: source, id, environment */
+    /** @return array<string, array{0: string, 1: string, 2: string}> the user's orders by key: source, id, environment */
     private function orders(int $userId): array
     {
         $orders = [];
@@ -182,6 +215,6 @@ final class SubjectData
             $orders[implode("\0", $key)] = $key;
         }
 
-        return array_values($orders);
+        return $orders;
     }
 }
