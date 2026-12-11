@@ -20,7 +20,7 @@ All notable changes to this package are recorded here. The format follows
   is off. Export lists the user's rights, orders, credits, waivers and level sources. Erasure takes back the user's
   rights and the memberships the package added, deletes rights and manual level sources, keeps a subscription
   source's revision only, and keeps orders, credit records and withdrawal waivers without the user id. A credit
-  revocation for an erased user's grant is answered `erased` ([Data subjects](docs/privacy.md)).
+  revocation for an erased user's grant or held revocation is answered `erased` ([Data subjects](docs/privacy.md)).
 - Erasure audit: each erasure writes a `paywall_erasures` row (aFina's erasure id, actor, reason, kept waivers; no
   user id). An erasure that kept withdrawal waivers is listed in aFina's Reviews tab until the owner resolves it.
 - `AllowanceRevoked` (contract v1) in the credits consumer: after a refund it takes back at most the unused credits
