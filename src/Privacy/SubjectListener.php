@@ -47,9 +47,10 @@ final class SubjectListener
         }
 
         if ($action === 'erase' && !$dryRun) {
+            $erasureId = $payload['erasure_id'] ?? null;
             // Without an actor and a reason this throws; aFina then lists the package as failed.
             $answer['erased'] = $data->erase($userId, is_string($payload['actor'] ?? null) ? $payload['actor'] : '',
-                is_string($payload['reason'] ?? null) ? $payload['reason'] : '');
+                is_string($payload['reason'] ?? null) ? $payload['reason'] : '', is_scalar($erasureId) ? (string) $erasureId : null);
         }
 
         return $answer;

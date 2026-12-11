@@ -43,11 +43,20 @@ package's. The access revision is raised, so the user's next request rebuilds th
 | `paywall_withdrawal_consents` | `user_id` set to 0 | Evidence of the waiver (LB-EU-WAIVER-CONFIRMATION), kept with the order id. Delete it once the owner's retention period ends. |
 | `paywall_access_revisions` | Kept, raised | A counter that holds no data. Deleting it could let a stale session look current. |
 | `paywall_locks` | Kept | Lock names such as `levels:42` hold no data. |
+| `paywall_erasures` | Written | The audit row of the erasure itself, without the user id. |
 
 Rows with the user id 0 are not found again by any subject. A waiver or an order row is still tied to the person
 through the order id while the shop keeps the order. The owner decides how long waivers are kept; see the owner
 questions in [Legal basis](legal-basis.md). A payment event that aFina delivers again after the erasure carries the
 user only if aFina still holds it; aFina's own erasure covers its stored events.
+
+## Audit and review
+
+Each real erasure writes one row to `paywall_erasures`: aFina's erasure id, the actor, the reason, how many rows went
+and the orders whose withdrawal waivers were kept. It holds no user id. While an erasure kept waivers, aFina's
+**Reviews** tab lists it (source `apaywall_erasure`, code `waivers_kept`) with those orders, so the kept waivers do
+not sit unseen. Delete the waivers when the retention period ends, then resolve the review; Dismiss closes it without
+that. Both record the manager and the reason in the row. Without aFina there is no review list, and no erasure either.
 
 Erase without `--force` is a dry run that reports what would go. A real erase needs an actor and a reason. Without
 them aFina lists the package as failed and nothing changes.

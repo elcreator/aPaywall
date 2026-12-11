@@ -54,4 +54,7 @@ return [
     'withdrawal_unavailable' => 'This order cannot be placed right now. Please try again later.',
     'selling_off' => 'Digital content cannot be bought right now. Please remove it from your order.',
     'checkout_sign_in' => 'Please sign in to buy digital content, so that it can be added to your account.',
+    'erasure_reviews' => 'aPaywall: waivers kept after an erasure',
+    'erasure_review_title' => 'Withdrawal waivers of :count order(s) kept after an erasure',
+    'erasure_review_remedy' => 'The waivers of orders :orders no longer carry the user id but stay tied to the person through the order. Delete them from paywall_withdrawal_consents once your retention period for waiver evidence ends, then resolve this review.',
 ];

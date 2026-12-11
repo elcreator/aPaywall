@@ -3,6 +3,8 @@
 namespace Elcreator\aPaywall;
 
 use Composer\InstalledVersions;
+use Elcreator\aFina\Review\ReviewSource;
+use Elcreator\aFina\Review\ReviewSources;
 use Elcreator\aPaywall\Access\AccessRevision;
 use Elcreator\aPaywall\Access\GroupHolders;
 use Elcreator\aPaywall\Access\MembershipRepository;
@@ -34,6 +36,7 @@ use Elcreator\aPaywall\Integration\Afina\MembershipSubscriber;
 use Elcreator\aPaywall\Integration\Afina\OrderLoader;
 use Elcreator\aPaywall\Levels\InvalidLevelConfig;
 use Elcreator\aPaywall\Levels\Levels;
+use Elcreator\aPaywall\Privacy\ErasureReviews;
 use Elcreator\aPaywall\Privacy\SubjectData;
 use Elcreator\aPaywall\Privacy\SubjectListener;
 use Elcreator\aPaywall\Purchases\Catalog;
@@ -115,6 +118,12 @@ class aPaywallServiceProvider extends ServiceProvider
         // Also when off: what the package stores stays subject to export and erasure.
         if ($this->app->bound('events')) {
             $this->app['events']->listen(SubjectListener::EVENT, new SubjectListener(fn (): SubjectData => $this->app->make(SubjectData::class)));
+        }
+
+        // As callAfterResolving(): also when aFina resolved its sources before this provider registered.
+        if (interface_exists(ReviewSource::class)) {
+            $this->callAfterResolving(ReviewSources::class, static fn (ReviewSources $sources, $app) => $sources->get(ErasureReviews::KEY) === null
+                && $sources->add(new ErasureReviews($app->make('db')->connection())));
         }
     }
 

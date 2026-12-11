@@ -18,6 +18,9 @@ use Illuminate\Database\ConnectionInterface;
  */
 final class SubjectData
 {
+    /** One audit row per erasure, without the user id. */
+    public const ERASURES = 'paywall_erasures';
+
     /** The revoke reason and order state reason an erasure leaves. */
     public const REASON = 'erased';
 
@@ -76,9 +79,10 @@ final class SubjectData
      * Takes back every right of the user, then deletes or anonymises their rows. Each order ends as a
      * cancellation would, so a replayed paid event grants nothing again.
      *
+     * @param string|null $erasureId aFina's erasure id, kept in the audit row
      * @return int rows deleted or anonymised
      */
-    public function erase(int $userId, string $actor, string $reason): int
+    public function erase(int $userId, string $actor, string $reason, ?string $erasureId = null): int
     {
         if (trim($actor) === '' || trim($reason) === '') {
             throw new \InvalidArgumentException('Erasure needs an actor and a reason.');
@@ -96,7 +100,11 @@ final class SubjectData
             $this->reconciler->ended($source, $orderId, $environment, self::REASON);
         }
 
-        $this->db->transaction(function () use ($userId): void {
+        $this->db->transaction(function () use ($userId, $actor, $reason, $erasureId, $erased): void {
+            $waivers = $this->db->table(Consents::TABLE)->where('user_id', $userId)->orderBy('id')->get(['order_source', 'order_id', 'environment'])
+                ->map(static fn ($row): array => ['order_source' => (string) $row->order_source, 'order_id' => (string) $row->order_id, 'environment' => (string) $row->environment])
+                ->all();
+
             $groups = array_merge(
                 $this->db->table(Entitlements::TABLE)->where('user_id', $userId)->where('group_name', '!=', '')->pluck('group_name')->all(),
                 $this->db->table(LevelGrants::GROUPS)->where('user_id', $userId)->pluck('group_name')->all(),
@@ -121,6 +129,15 @@ final class SubjectData
             }
 
             $this->revisions->bump($userId);
+            // A kept waiver is an open review (ErasureReviews) until the owner's retention period is dealt with.
+            $this->db->table(self::ERASURES)->insert([
+                'erasure_id' => mb_substr((string) $erasureId, 0, 64),
+                'actor' => mb_substr(trim($actor), 0, 64),
+                'reason' => mb_substr(trim($reason), 0, 191),
+                'rows' => $erased,
+                'kept_waivers' => json_encode($waivers, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
+                'created_at' => date('Y-m-d H:i:s'),
+            ]);
         });
 
         return $erased;

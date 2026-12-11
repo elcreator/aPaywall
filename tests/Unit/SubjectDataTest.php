@@ -1,9 +1,12 @@
 <?php
 
 use Elcreator\aFina\Privacy\SharedSubject;
+use Elcreator\aFina\Review\ReviewException;
+use Elcreator\aFina\Review\ReviewSources;
 use Elcreator\aPaywall\Credits\CreditRevocation;
 use Elcreator\aPaywall\Credits\Credits;
 use Elcreator\aPaywall\Levels\Levels;
+use Elcreator\aPaywall\Privacy\ErasureReviews;
 use Elcreator\aPaywall\Privacy\SubjectData;
 use Elcreator\aPaywall\Privacy\SubjectListener;
 use Elcreator\aPaywall\Purchases\Entitlements;
@@ -178,6 +181,40 @@ it('exports and erases through aFina with the package switched off', function ()
     expect($exported[0]['found'])->toBe(10)
         ->and($exported[0]['exported'][Entitlements::TABLE])->toHaveCount(3)
         ->and($erased)->toBe([['package' => 'aPaywall', 'locations' => SubjectData::tables(), 'found' => 10, 'erased' => 10]])
+        ->and(PwState::$app->make(ReviewSources::class)->get(ErasureReviews::KEY))->toBeInstanceOf(ErasureReviews::class)
         ->and(pwSubjectRows($user))->toBe(array_fill_keys(SubjectData::tables(), 0))
         ->and(pwGroupsOf($user))->toBe([]);
+});
+
+it('keeps an audit row without the user, and a review while waivers are kept', function () {
+    pwShop(pwSubjectLevels());
+    $user = pwSubject();
+    $admin = pwUser('Course X readers');
+    PwState::$app->make(PurchaseReconciler::class)->apply(pwOrder($admin, ['COURSE-X'], id: '777'));
+    pwShared();
+    pwErase($user);
+    pwErase($admin);
+    $reviews = new ErasureReviews(DB::connection());
+
+    $audit = DB::table(SubjectData::ERASURES)->orderBy('id')->get()->map(static fn ($row) => (array) $row)->all();
+    $items = $reviews->open(1);
+
+    expect(array_column($audit, 'erasure_id'))->toBe(['7', '7'])
+        ->and($audit[0])->toMatchArray(['actor' => 'manager:1', 'reason' => 'Art. 17 request', 'rows' => 10, 'review' => null])
+        ->and($audit[0])->not->toHaveKey('user_id')
+        ->and(json_decode($audit[0]['kept_waivers'], true))->toBe([['order_source' => 'scommerce', 'order_id' => '501', 'environment' => 'live']])
+        ->and($audit[1]['kept_waivers'])->toBe('[]')
+        ->and($reviews->openCount())->toBe(1)
+        ->and($reviews->openCount(new DateTimeImmutable('+1 hour')))->toBe(0)
+        ->and($items)->toHaveCount(1)
+        ->and($items[0])->toMatchObject(['id' => (string) $audit[0]['id'], 'code' => ErasureReviews::CODE, 'subject' => 'erasure:7'])
+        ->and($items[0]->remedy)->toContain('scommerce:501')
+        ->and($reviews->open(1, ['code' => 'other']))->toBe([]);
+
+    $reviews->resolve($items[0]->id, 'manager:1', 'retention ended');
+
+    expect($reviews->openCount())->toBe(0)
+        ->and(DB::table(SubjectData::ERASURES)->where('id', $audit[0]['id'])->first())->toMatchObject(['review' => 'resolved', 'reviewed_by' => 'manager:1'])
+        ->and(fn () => $reviews->dismiss($items[0]->id, 'manager:1', 'again'))->toThrow(ReviewException::class)
+        ->and(fn () => $reviews->resolve('x', 'manager:1', 'no'))->toThrow(ReviewException::class);
 });
