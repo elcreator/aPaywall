@@ -89,7 +89,7 @@ it('removes a course membership when two orders granting it are revoked in inter
     expect($fired)->toBeTrue()
         ->and(pwGroupsOf($buyer))->toBe([])
         ->and(DB::table('paywall_entitlements')->whereNull('revoked_at')->count())->toBe(0)
-        ->and(pwRevision($buyer))->toBe(2);
+        ->and(pwBumps($buyer))->toBe(2);
 });
 
 it('rolls a grant back with its membership and revision, and a retry applies both', function () {
@@ -101,11 +101,11 @@ it('rolls a grant back with its membership and revision, and a retry applies bot
     expect(pwGroupsOf($buyer))->toBe([])
         ->and(DB::table('paywall_entitlements')->count())->toBe(0)
         ->and(DB::table('paywall_orders')->count())->toBe(0)
-        ->and(pwRevision($buyer))->toBe(0);
+        ->and(pwBumps($buyer))->toBe(0);
 
     expect(pwLockReconciler()->apply(pwOrder($buyer, ['COURSE-X']))->receipt())->toBe(['granted' => 1, 'existing' => 0, 'revoked' => 0])
         ->and(pwGroupsOf($buyer))->toBe(['Course X readers'])
-        ->and(pwRevision($buyer))->toBe(1);
+        ->and(pwBumps($buyer))->toBe(1);
 });
 
 it('rolls a revoke back with its membership and revision, and a retry applies both', function () {
@@ -117,11 +117,11 @@ it('rolls a revoke back with its membership and revision, and a retry applies bo
     expect(fn () => pwLockReconciler()->refunded('scommerce', '501', 'live'))->toThrow(RuntimeException::class, 'Injected failure.');
     expect(pwGroupsOf($buyer))->toBe(['Course X readers'])
         ->and(PwState::$app->make(Entitlements::class)->has($buyer, 'COURSE-X'))->toBeTrue()
-        ->and(pwRevision($buyer))->toBe(1);
+        ->and(pwBumps($buyer))->toBe(1);
 
     expect(pwLockReconciler()->refunded('scommerce', '501', 'live')->receipt())->toBe(['granted' => 0, 'existing' => 0, 'revoked' => 1])
         ->and(pwGroupsOf($buyer))->toBe([])
-        ->and(pwRevision($buyer))->toBe(2);
+        ->and(pwBumps($buyer))->toBe(2);
 });
 
 it('repairs a membership that does not match the rights on any re-run', function () {
@@ -133,7 +133,7 @@ it('repairs a membership that does not match the rights on any re-run', function
     DB::table('member_groups')->where('member', $buyer)->delete();
     expect(pwLockReconciler()->apply(pwOrder($buyer, ['COURSE-X']))->receipt())->toBe(['granted' => 0, 'existing' => 1, 'revoked' => 0])
         ->and(pwGroupsOf($buyer))->toBe(['Course X readers'])
-        ->and(pwRevision($buyer))->toBe(2);
+        ->and(pwBumps($buyer))->toBe(2);
 
     // Rows revoked but the membership left behind: a repeated refund takes it away.
     pwLockReconciler()->refunded('scommerce', '501', 'live');
@@ -141,7 +141,7 @@ it('repairs a membership that does not match the rights on any re-run', function
     DB::table('paywall_entitlements')->update(['group_added' => true]);
     expect(pwLockReconciler()->refunded('scommerce', '501', 'live')->receipt())->toBe(['skipped' => 'nothing_to_revoke'])
         ->and(pwGroupsOf($buyer))->toBe([])
-        ->and(pwRevision($buyer))->toBe(4);
+        ->and(pwBumps($buyer))->toBe(4);
 });
 
 it('charges one credit when two spends of a product race with live and test credits', function () {

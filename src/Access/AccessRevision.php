@@ -41,11 +41,20 @@ final class AccessRevision
         $updated = $this->db->table(self::TABLE)->where('user_id', $userId)
             ->update(['revision' => $this->db->raw('revision + 1'), 'updated_at' => $now]);
 
-        if ($updated === 0 && !$this->db->table(self::TABLE)->insertOrIgnore(['user_id' => $userId, 'revision' => 1, 'updated_at' => $now])) {
+        if ($updated === 0 && !$this->db->table(self::TABLE)->insertOrIgnore(['user_id' => $userId, 'revision' => $this->firstRevision($userId), 'updated_at' => $now])) {
             // Another request inserted the row in between.
             $this->db->table(self::TABLE)->where('user_id', $userId)
                 ->update(['revision' => $this->db->raw('revision + 1'), 'updated_at' => $now]);
         }
+    }
+
+    /**
+     * A user's row is deleted on erasure and recreated by a later bump. Starting from the clock (microseconds, times 1000 so one start leaves room for bumps) keeps
+     * the numbers of one user id from ever repeating, so a session built before the erasure never looks current.
+     */
+    private function firstRevision(int $userId): int
+    {
+        return $userId === self::SITE_WIDE ? 1 : (int) (microtime(true) * 1_000_000) * 1000 + 1;
     }
 
     /** Marks every user's access as changed, e.g. after a user group was given another document group. */

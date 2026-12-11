@@ -104,6 +104,12 @@ function pwOrder(int $userId, array $skus, int $paymentStatus = 3, int $status =
     return new PurchaseOrder('scommerce', $id, $environment, $userId, $status, $paymentStatus, $deleted, $skus);
 }
 
+/** How often the user's revision was bumped: a row starts at a clock-based multiple of 1000, plus one. */
+function pwBumps(int $userId): int
+{
+    return pwRevision($userId) % 1000;
+}
+
 function pwRevision(int $userId): int
 {
     return (int) DB::table('paywall_access_revisions')->where('user_id', $userId)->value('revision');

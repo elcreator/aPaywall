@@ -3,6 +3,7 @@
 use Elcreator\aFina\Privacy\SharedSubject;
 use Elcreator\aFina\Review\ReviewException;
 use Elcreator\aFina\Review\ReviewSources;
+use Elcreator\aPaywall\Access\AccessRevision;
 use Elcreator\aPaywall\Credits\CreditRevocation;
 use Elcreator\aPaywall\Credits\Credits;
 use Elcreator\aPaywall\Levels\Levels;
@@ -129,6 +130,20 @@ it('erases the user: rights and package memberships gone, records kept without t
             ->toBe([['environment' => 'live', 'subscription_id' => 'sub_' . $user, 'revision' => 3]])
         ->and([pwSubjectRows($other), pwGroupsOf($other)])->toBe($otherBefore)
         ->and(pwListener()(['action' => 'find', 'subject' => ['user_id' => (string) $user], 'dry_run' => false]))->toBeNull();
+});
+
+it('never repeats a revision of a user id, so a session from before the erasure stays stale', function () {
+    pwShop(pwSubjectLevels());
+    $user = pwSubject();
+    pwShared();
+    $revisions = app(AccessRevision::class);
+    $before = $revisions->token($user);
+
+    pwErase($user);
+    $revisions->bump($user);
+
+    expect($revisions->token($user))->not->toBe($before)
+        ->and(pwRevision($user))->toBeGreaterThan(1_000_000_000_000_000_000);
 });
 
 it('does not give an erased user back what a replayed order or allowance carried', function () {

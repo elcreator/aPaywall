@@ -290,7 +290,7 @@ it('gives and takes the level of a membership through the installed policy, in r
     expect(pwDeliver(pwMembershipEvent(pwMembership($user, 1, 'plus', ['previous_level' => 'basic', 'plan_code' => 'plus-monthly'])), PW_MEMBERSHIP)->receipt)
         ->toBe(['result' => 'applied', 'revision' => 1, 'level' => 'plus'])
         ->and(pwGroupsOf($user))->toBe(['Plus readers'])
-        ->and(pwRevision($user))->toBe(1)
+        ->and(pwBumps($user))->toBe(1)
         // The plan code passed the minimisation policy.
         ->and(PwState::$app->make(LevelGrants::class)->sources($user)[0]['plan_code'])->toBe('plus-monthly');
 

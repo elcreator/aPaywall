@@ -99,13 +99,13 @@ it('adds a course buyer to the course group only, raises the revision and takes 
     pwReconciler()->apply(pwOrder($buyer, ['COURSE-X']));
 
     expect(pwGroupsOf($buyer))->toBe(['Course X readers', $levelGroup])
-        ->and(pwRevision($buyer))->toBe(1)
+        ->and(pwBumps($buyer))->toBe(1)
         ->and(PwState::$app->make(Elcreator\aPaywall\Access\MembershipRepository::class)->documentGroupIds($buyer))->toContain(pwDocGroupOf('Course X readers'));
 
     pwReconciler()->refunded('scommerce', '501', 'live');
 
     expect(pwGroupsOf($buyer))->toBe([$levelGroup])
-        ->and(pwRevision($buyer))->toBe(2);
+        ->and(pwBumps($buyer))->toBe(2);
 })->with([
     'five levels' => [pwLevelSets()['five levels'][0]],
     'two levels' => [pwLevelSets()['two levels'][0]],
@@ -118,7 +118,7 @@ it('leaves a course group the buyer had before, and one another right still need
     pwReconciler()->refunded('scommerce', '601', 'live');
 
     expect(pwGroupsOf($member))->toBe(['Course X readers'])
-        ->and(pwRevision($member))->toBe(0);
+        ->and(pwBumps($member))->toBe(0);
 
     $buyer = pwUser();
     pwReconciler()->apply(pwOrder($buyer, ['COURSE-X'], id: '602'));
