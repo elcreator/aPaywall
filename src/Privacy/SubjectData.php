@@ -26,10 +26,10 @@ final class SubjectData
     public const REASON = 'erased';
 
     /** Rows deleted on erasure, after the rights in them were taken back. */
-    public const DELETED = [Entitlements::TABLE, LevelGrants::SOURCES, LevelGrants::GROUPS, Credits::PENDING];
+    public const DELETED = [Entitlements::TABLE, LevelGrants::SOURCES, LevelGrants::GROUPS];
 
     /** Rows kept without the user: they deduplicate a replayed event or are records the owner may have to keep. */
-    public const ANONYMISED = [PurchaseOrders::TABLE, Credits::TABLE, Credits::REVOCATIONS, Consents::TABLE];
+    public const ANONYMISED = [PurchaseOrders::TABLE, Credits::TABLE, Credits::REVOCATIONS, Credits::PENDING, Consents::TABLE];
 
     public function __construct(
         private readonly ConnectionInterface $db,

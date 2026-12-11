@@ -83,7 +83,9 @@ final class Credits
     /** Revocations that came before their grant (the history lane is unordered) are applied once it is here. */
     private function applyPending(string $allowanceId, string $environment): void
     {
-        $rows = $this->db->table(self::PENDING)->where('allowance_id', $allowanceId)->where('environment', $environment)->orderBy('revision')->get();
+        // A row of an erased user (user id 0) only marks the allowance as erased: it is never applied.
+        $rows = $this->db->table(self::PENDING)->where('allowance_id', $allowanceId)->where('environment', $environment)->where('user_id', '>', 0)
+            ->orderBy('revision')->get();
 
         foreach ($rows as $row) {
             $outcome = $this->revoke(new CreditRevocation($allowanceId, (int) $row->user_id, $environment, (int) $row->revision, (int) $row->asked, (int) $row->proposed));
@@ -109,6 +111,12 @@ final class Credits
 
             if ($outcome['result'] !== self::NO_GRANT) {
                 return $outcome;
+            }
+
+            // A held revocation of the allowance was erased with its user: a redelivery is not held for them again.
+            if ($this->db->table(self::PENDING)->where('allowance_id', $revocation->allowanceId)->where('environment', $revocation->environment)
+                ->where('user_id', 0)->exists()) {
+                return ['result' => self::ERASED, 'asked' => $revocation->asked, 'revoked' => 0];
             }
 
             $this->holdRevocation($revocation);

@@ -310,3 +310,16 @@ it('gives up, changing nothing, while orders keep arriving during the erasure', 
         ->and(pwSubjectRows($user)[Consents::TABLE])->toBe($before[Consents::TABLE])
         ->and(pwSubjectRows($user)[LevelGrants::SOURCES])->toBe($before[LevelGrants::SOURCES]);
 });
+
+it('does not hold a redelivered revocation for an erased user whose grant never came', function () {
+    pwShop(pwSubjectLevels());
+    $user = pwSubject();
+    pwShared();
+    pwErase($user);
+    $credits = PwState::$app->make(Credits::class);
+
+    expect($credits->revokeOrHold(new CreditRevocation('held:inv_1:downloads', $user, 'live', 1, 1, 1))['result'])->toBe(Credits::ERASED)
+        ->and($credits->revokeOrHold(new CreditRevocation('held:inv_1:downloads', $user, 'live', 2, 1, 1))['result'])->toBe(Credits::ERASED)
+        ->and(DB::table(Credits::PENDING)->where('allowance_id', 'held:inv_1:downloads')->pluck('user_id')->all())->toBe([0])
+        ->and(pwSubjectRows($user))->toBe(pwErased());
+});

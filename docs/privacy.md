@@ -36,10 +36,10 @@ package's. The access revision is raised, so the user's next request rebuilds th
 | `paywall_entitlements` | Rights revoked, rows deleted | The order or credit spend they came from is kept below, without the user. |
 | `paywall_level_sources` | Manual sources deleted; a subscription source keeps only its environment and revision (reason `erased`) | A manual note can name the person. The revision makes a redelivered membership change of that revision or an older one give nothing back. |
 | `paywall_level_groups` | Deleted | Package-added level memberships, removed first. |
-| `paywall_credit_pending_revocations` | Deleted | A refund that waits for a credit grant that never came. |
 | `paywall_orders` | `user_id` set to 0, state `revoked`, reason `erased` | Stops a replayed paid event from granting again. The shop keeps the order itself. |
 | `paywall_credit_grants` | `user_id` set to 0 | The `allowance_id` deduplicates a replayed `AllowanceGranted`. Quantity and spent stay for the books. |
 | `paywall_credit_revocations` | `user_id` set to 0 | A later `AllowanceRevoked` for the grant changes nothing and is answered `erased`, never held for the user. |
+| `paywall_credit_pending_revocations` | `user_id` set to 0 | A refund that waits for a credit grant that never came. A redelivered `AllowanceRevoked` of that allowance is answered `erased`, never held for the user again. |
 | `paywall_withdrawal_consents` | `user_id` set to 0 | Evidence of the waiver (LB-EU-WAIVER-CONFIRMATION), kept with the order id. Delete it once the owner's retention period ends. |
 | `paywall_access_revisions` | Kept, raised | A counter that holds no data. Deleting it could let a stale session look current. |
 | `paywall_locks` | Kept | Lock names such as `levels:42` hold no data. |
