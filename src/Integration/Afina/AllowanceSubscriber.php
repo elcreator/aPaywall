@@ -10,7 +10,6 @@ use Elcreator\aFina\Events\SubscriptionRegistry;
 use Elcreator\aPaywall\Credits\AllowanceContract;
 use Elcreator\aPaywall\Credits\Credits;
 use Elcreator\aPaywall\Credits\RevocationContract;
-use Elcreator\aFina\Delivery\RetryableIntegrationException;
 use Illuminate\Contracts\Config\Repository as Config;
 
 /**
@@ -120,11 +119,15 @@ final class AllowanceSubscriber implements EventSubscriberInterface
             return DeliveryOutcome::succeeded(['skipped' => 'other_allowance']);
         }
 
-        $outcome = ($this->credits)()->revoke(RevocationContract::revocation($payload));
+        $revocation = RevocationContract::revocation($payload);
+        $credits = ($this->credits)();
+        $outcome = $credits->revoke($revocation);
 
-        // The history lane is unordered: the grant may still be on its way.
+        // The history lane is unordered: keep it in aPaywall's storage; the grant applies it on arrival.
         if ($outcome['result'] === Credits::NO_GRANT) {
-            throw new RetryableIntegrationException('The grant ' . $payload['allowance_id'] . ' is not here (yet) for the user of this revocation.');
+            $credits->holdRevocation($revocation);
+
+            return DeliveryOutcome::succeeded(['result' => Credits::PENDING_RESULT, 'asked' => $outcome['asked'], 'revoked' => 0]);
         }
 
         return DeliveryOutcome::succeeded(['result' => $outcome['result'], 'asked' => $outcome['asked'], 'revoked' => $outcome['revoked']]);

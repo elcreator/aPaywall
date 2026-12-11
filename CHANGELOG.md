@@ -14,7 +14,8 @@ All notable changes to this package are recorded here. The format follows
 - `AllowanceRevoked` (contract v1) in the credits consumer: after a refund it takes back at most the unused credits
   of the grant, once per `allowance_id` and `revision`; spent credits and products got with a credit stay and the
   balance never goes below 0. What was asked, proposed and taken back is shown by `paywall.level` under `credits`.
-  New table `paywall_credit_revocations` (run `artisan migrate`).
+  A revocation that arrives before its grant is kept and applied when the grant arrives.
+  New tables `paywall_credit_revocations` and `paywall_credit_pending_revocations` (run `artisan migrate`).
 - `subscriptions.from_plans` (plan code => level) again, now that the publisher also sends `MembershipLevelChanged`
   for a plan change within a level (reason `plan_changed`); `apaywall:check` and `paywall.health` report entries that
   name no level.

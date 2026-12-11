@@ -447,11 +447,41 @@ it('takes back unused credits on AllowanceRevoked through the installed policy, 
         ->and(pwDeliver(pwRevocationEvent(pwRevocation($user, 1, 1, ['allowance' => 'other'])), PW_CREDITS)->receipt)->toBe(['skipped' => 'other_allowance']);
 });
 
-it('retries an AllowanceRevoked whose grant has not arrived and refuses a broken one', function () {
+it('keeps an AllowanceRevoked that came before its grant and applies it once, when the grant arrives', function () {
     pwAfina();
     $user = pwUser();
+    $window = ['period_start' => gmdate('Y-m-d\TH:i:s\Z', time() - 86400), 'period_end' => gmdate('Y-m-d\TH:i:s\Z', time() + 86400 * 29)];
+    $event = pwRevocationEvent(pwRevocation($user, 1, 2));
 
-    expect(fn () => pwDeliver(pwRevocationEvent(pwRevocation($user, 1, 1)), PW_CREDITS))->toThrow(RetryableIntegrationException::class)
+    // Delivered any number of times, it is acknowledged and held once.
+    expect(pwDeliver($event, PW_CREDITS)->receipt)->toBe(['result' => 'pending', 'asked' => 2, 'revoked' => 0])
+        ->and(pwDeliver($event, PW_CREDITS)->receipt['result'])->toBe('pending')
+        ->and(DB::table('paywall_credit_pending_revocations')->count())->toBe(1)
         ->and(DB::table('paywall_credit_revocations')->count())->toBe(0)
-        ->and(fn () => pwDeliver(pwRevocationEvent(pwRevocation($user, 0, 1)), PW_CREDITS))->toThrow(PermanentIntegrationException::class, '/revision');
+        ->and(pwDeliver(pwAllowanceEvent(pwAllowance($user, ['quantity' => 3] + $window)), PW_CREDITS)->receipt)->toBe(['granted' => 3])
+        ->and(PwState::$app->make(Credits::class)->balance($user))->toBe(1)
+        ->and(DB::table('paywall_credit_pending_revocations')->count())->toBe(0)
+        ->and(DB::table('paywall_credit_revocations')->count())->toBe(1)
+        // A later delivery of the same revision takes nothing more.
+        ->and(pwDeliver($event, PW_CREDITS)->receipt['result'])->toBe('existing')
+        ->and(PwState::$app->make(Credits::class)->balance($user))->toBe(1);
+});
+
+it('never takes the balance below zero from a revocation held before its grant', function () {
+    pwAfina();
+    $user = pwUser();
+    $window = ['period_start' => gmdate('Y-m-d\TH:i:s\Z', time() - 86400), 'period_end' => gmdate('Y-m-d\TH:i:s\Z', time() + 86400 * 29)];
+
+    pwDeliver(pwRevocationEvent(pwRevocation($user, 1, 2)), PW_CREDITS);
+    pwDeliver(pwRevocationEvent(pwRevocation($user, 2, 5)), PW_CREDITS);
+    pwDeliver(pwAllowanceEvent(pwAllowance($user, ['quantity' => 3] + $window)), PW_CREDITS);
+
+    expect(PwState::$app->make(Credits::class)->balance($user))->toBe(0)
+        ->and(DB::table('paywall_credit_revocations')->orderBy('revision')->pluck('revoked')->map(fn ($n) => (int) $n)->all())->toBe([2, 1]);
+});
+
+it('refuses a broken AllowanceRevoked', function () {
+    pwAfina();
+
+    expect(fn () => pwDeliver(pwRevocationEvent(pwRevocation(pwUser(), 0, 1)), PW_CREDITS))->toThrow(PermanentIntegrationException::class, '/revision');
 });
