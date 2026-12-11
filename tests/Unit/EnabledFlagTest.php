@@ -52,14 +52,14 @@ it('registers everything when enabled', function () {
         ->and($events->hasListeners('evolution.OnWebPageInit'))->toBeTrue();
 });
 
-it('keeps only the gate when off: gate snippets and listeners, order endings, no selling', function () {
+it('keeps the gate and the paid entitlements when off: gate and downloads snippets, listeners, order endings, checkout refusal, no selling', function () {
     $commands = pwProvider(false);
     $events = PwState::$app['events'];
 
     expect($commands)->toBe(0)
         ->and(array_keys(PaywallTestCore::$snippets))->toBe(aPaywallServiceProvider::GATE_SNIPPETS)
         ->and($events->hasListeners('sCommerce.CheckoutValidationRules'))->toBeFalse()
-        ->and($events->hasListeners('sCommerce.BeforeOrderCreate'))->toBeFalse()
+        ->and($events->hasListeners('sCommerce.BeforeOrderCreate'))->toBeTrue()
         ->and($events->hasListeners('sCommerce.OrderCreated'))->toBeFalse()
         ->and($events->hasListeners('sCommerce.OrderCancelled'))->toBeTrue()
         ->and($events->hasListeners('sCommerce.OrderDeleted'))->toBeTrue()
@@ -68,7 +68,7 @@ it('keeps only the gate when off: gate snippets and listeners, order endings, no
         ->and($events->hasListeners('eloquent.created: ' . Listeners::MEMBER_GROUP))->toBeTrue();
 });
 
-it('drops the credit route when off and keeps the download route', function (bool $enabled, bool $credit) {
+it('keeps the credit and download routes when off', function (bool $enabled) {
     pwShop(pwLevelSets()['two levels'][0], ['enabled' => $enabled]);
     $router = new Router(PwState::$app['events'], PwState::$app);
     PwState::$app->instance('router', $router);
@@ -79,8 +79,47 @@ it('drops the credit route when off and keeps the download route', function (boo
     $routes->refreshNameLookups();
 
     expect($routes->getByName('aPaywall.download'))->not->toBeNull()
-        ->and($routes->getByName('aPaywall.credit') !== null)->toBe($credit);
-})->with(['on' => [true, true], 'off' => [false, false]]);
+        ->and($routes->getByName('aPaywall.credit'))->not->toBeNull();
+})->with(['on' => [true], 'off' => [false]]);
+
+it('spends a bought credit and lists downloads when off', function () {
+    pwShop(pwLevelSets()['two levels'][0], ['enabled' => false]);
+    $user = pwUser();
+    pwSignIn($user);
+    pwCredits($user, 1);
+
+    $spent = PwState::$app->make(Elcreator\aPaywall\Http\CreditController::class)(['sku' => 'PACK-ALPHA', '_token' => Elcreator\aPaywall\Http\FormToken::issue($_SESSION)]);
+
+    expect($spent->headers->get('Location'))->toBe('/?paywall_credit=spent')
+        ->and(PwState::$app->make(Elcreator\aPaywall\Credits\Credits::class)->balance($user))->toBe(0)
+        ->and(aPaywallServiceProvider::snippets(PwState::$app)['aPaywallDownloads']([]))->toContain('PACK-ALPHA');
+});
+
+it('refuses an order with a paywall product when off and lets it pass when on', function (bool $enabled, bool $refused) {
+    pwShop(pwLevelSets()['two levels'][0], ['enabled' => $enabled]);
+    $events = PwState::$app['events'];
+    aPaywallServiceProvider::listenToShop($events, PwState::$app, $enabled);
+    $order = pwShopOrder(['SHIRT', 'PACK-ALPHA']);
+    $dispatch = fn () => $events->dispatch('sCommerce.BeforeOrderCreate', [['order' => $order, 'data' => ['paywall_withdrawal_waiver' => 'on'], 'source' => 'storefront']]);
+
+    if ($refused) {
+        expect($dispatch)->toThrow(InvalidArgumentException::class, 'Digital content cannot be bought right now');
+    } else {
+        $dispatch();
+        expect($order->meta['apaywall']['withdrawal']['skus'])->toBe(['PACK-ALPHA']);
+    }
+})->with(['on' => [true, false], 'off' => [false, true]]);
+
+it('lets an order without paywall products pass when off', function () {
+    pwShop(pwLevelSets()['two levels'][0], ['enabled' => false]);
+    $events = PwState::$app['events'];
+    aPaywallServiceProvider::listenToShop($events, PwState::$app, false);
+    $order = pwShopOrder(['SHIRT']);
+
+    $events->dispatch('sCommerce.BeforeOrderCreate', [['order' => $order, 'data' => [], 'source' => 'storefront']]);
+
+    expect($order->meta)->toBe(['integration' => ['environment' => 'live']]);
+});
 
 it('registers no MCP tools when off, even with eMCP present', function () {
     pwBoot(pwLevelSets()['two levels'][0], ['enabled' => false]);

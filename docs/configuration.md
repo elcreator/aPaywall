@@ -39,7 +39,7 @@ with a long-lived opcache, Swoole or similar). If you cache the configuration, r
 
 | Variable | Config key | Default | Meaning |
 |---|---|---|---|
-| `APAYWALL_ENABLED` | `enabled` | `true` | When `false`, aPaywall does not sell and does not manage, but keeps the gate: paid content stays closed and what was paid is still granted. See [Turning the package off](../README.md#turning-the-package-off). |
+| `APAYWALL_ENABLED` | `enabled` | `true` | When `false`, aPaywall does not sell and does not manage, but keeps the gate: paid content stays closed, orders with a paywall product are refused, and what was paid (grants, credits, downloads) is still served. See [Turning the package off](../README.md#turning-the-package-off). |
 | `APAYWALL_PRICING_PAGE` | `pages.pricing` | empty | Document id or path of the pricing page. |
 | `APAYWALL_LOGIN_PAGE` | `pages.login` | empty | Document id or path of the sign-in page. |
 | `APAYWALL_DOWNLOAD_KEY` | `downloads.key` | empty | Key that signs download links. |

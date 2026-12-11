@@ -21,6 +21,9 @@ use Illuminate\Database\Eloquent\Model;
  * - `sCommerce.OrderCreated`: copies the consent with the order id into its own table, because later
  *   edits of the order may overwrite `meta`.
  *
+ * With selling off (the package is switched off) only `BeforeOrderCreate` is used, and it refuses every
+ * order with a catalog product: nothing digital is sold, and nothing without the waiver.
+ *
  * A configuration that cannot be read never reaches the shopper: the field stays optional, and the
  * order is refused with a generic message (it might hold digital content nobody could deliver).
  *
@@ -40,6 +43,7 @@ final class CheckoutGuard
         private readonly Site $site,
         private readonly bool $requireSignIn = true,
         private readonly ?ShopLines $lines = null,
+        private readonly bool $selling = true,
     ) {
     }
 
@@ -85,6 +89,10 @@ final class CheckoutGuard
 
         if ($skus === []) {
             return;
+        }
+
+        if (!$this->selling) {
+            throw new \InvalidArgumentException(Text::get('selling_off'));
         }
 
         if ($this->requireSignIn && (int) $order->getAttribute('user_id') <= 0) {

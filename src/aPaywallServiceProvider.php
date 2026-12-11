@@ -94,8 +94,8 @@ class aPaywallServiceProvider extends ServiceProvider
         }
     }
 
-    /** Snippets of the access gate; they stay when the package is off, everything else sells or manages. */
-    public const GATE_SNIPPETS = ['aPaywallContent', 'aPaywallUpsell', 'aPaywallLock', 'aPaywallLevel'];
+    /** Snippets that stay when the package is off: the access gate and the downloads of what was paid; the rest sells or manages. */
+    public const GATE_SNIPPETS = ['aPaywallContent', 'aPaywallUpsell', 'aPaywallLock', 'aPaywallLevel', 'aPaywallDownloads'];
 
     public function register(): void
     {
@@ -122,7 +122,7 @@ class aPaywallServiceProvider extends ServiceProvider
         $this->loadMigrationsFrom(dirname(__DIR__) . '/database/migrations');
         $this->loadTranslationsFrom(dirname(__DIR__) . '/lang', self::NAME);
 
-        // The access gate stays when the package is off; routes/web.php drops the credit route itself.
+        // Off, the access gate, the credit route, the downloads snippet and the checkout refusal stay: they serve what was paid.
         Listeners::register($this->app['events'], $this->app);
         self::listenToShop($this->app['events'], $this->app, self::enabled($this->app));
         $this->registerSnippets();
@@ -192,14 +192,13 @@ class aPaywallServiceProvider extends ServiceProvider
 
     /**
      * sCommerce checkout and order hooks, by event name: sCommerce classes are never loaded. Off
-     * (`$checkout` false), the checkout hooks go and only the order endings stay: a cancelled order
-     * must still take its access back.
+     * (`$checkout` false), the waiver rules and the consent copy go, but the refusal of an order
+     * with a paywall product stays, and so do the order endings: a cancelled order must still take
+     * its access back.
      */
     public static function listenToShop(Dispatcher $events, Container $app, bool $checkout = true): void
     {
-        if ($checkout) {
-            self::listenToCheckout($events, $app);
-        }
+        self::listenToCheckout($events, $app, $checkout);
 
         // Also without aFina, and for a force-deleted order, whose row aFina can no longer read.
         foreach (['sCommerce.OrderCancelled' => 'cancelled', 'sCommerce.OrderDeleted' => 'deleted'] as $event => $reason) {
@@ -211,24 +210,30 @@ class aPaywallServiceProvider extends ServiceProvider
         }
     }
 
-    private static function listenToCheckout(Dispatcher $events, Container $app): void
+    private static function listenToCheckout(Dispatcher $events, Container $app, bool $selling): void
     {
-        $events->listen('sCommerce.CheckoutValidationRules', static function ($payload) use ($app): void {
-            if (is_array($payload)) {
-                $app->make(CheckoutGuard::class)->rules($payload);
-            }
-        });
+        if ($selling) {
+            $events->listen('sCommerce.CheckoutValidationRules', static function ($payload) use ($app): void {
+                if (is_array($payload)) {
+                    $app->make(CheckoutGuard::class)->rules($payload);
+                }
+            });
+        }
+
         // Refusals propagate on purpose: sCommerce answers them with the message and saves nothing.
         $events->listen('sCommerce.BeforeOrderCreate', static function ($payload) use ($app): void {
             if (is_array($payload)) {
                 $app->make(CheckoutGuard::class)->beforeCreate($payload);
             }
         });
-        $events->listen('sCommerce.OrderCreated', static function ($payload) use ($app): void {
-            if (is_array($payload)) {
-                $app->make(CheckoutGuard::class)->created($payload);
-            }
-        });
+
+        if ($selling) {
+            $events->listen('sCommerce.OrderCreated', static function ($payload) use ($app): void {
+                if (is_array($payload)) {
+                    $app->make(CheckoutGuard::class)->created($payload);
+                }
+            });
+        }
     }
 
     /** The services; also used by the tests with their own Site. */
@@ -416,6 +421,7 @@ class aPaywallServiceProvider extends ServiceProvider
             $app->make(Site::class),
             true,
             $app->make(ShopLines::class),
+            (bool) ($settings()['enabled'] ?? true),
         ));
         $app->singleton(ShopLines::class, static fn ($app) => new ShopLines($app));
         $app->singleton(WaiverField::class, static fn ($app) => new WaiverField(
