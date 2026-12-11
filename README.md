@@ -12,10 +12,11 @@ Levels come from the configuration; each level above the lowest is an EVO user g
 - **Levels from subscriptions or by hand.** Per-source grants in revision order: [Subscriptions](docs/subscriptions.md), [From code](docs/levels.md).
 - **One-off products.** Rights from paid orders, signed downloads and credits: [Products](docs/products.md).
 - **AI agents.** Read-only `paywall.level` and `paywall.health` tools: [MCP](docs/mcp.md).
+- **Works with:** [aFinaSubscriptions](https://github.com/elcreator/aFinaSubscriptions), whose membership events give the levels, and [aLatteX](https://github.com/elcreator/aLatteX), where `{paywall()->level()}` works in Latte templates as in Blade.
 
 ## Requirements
 
-PHP 8.3+ and Evolution CMS 3.5.9+. Products need aFina 0.1.5+; the checkout waiver needs sCommerce.
+PHP 8.3+ and Evolution CMS 3.5.9+. Products need [aFina](https://github.com/elcreator/aFina) 0.1.5+; the checkout waiver needs sCommerce.
 
 ## Install
 
