@@ -93,17 +93,21 @@ final class LevelGrants
         return $this->compare($this->storedRevision($change, false), $change);
     }
 
-    /** The newest revision seen of the change's source: the user's own, else what an erasure kept of the subscription. */
+    /** The newest revision seen of the change's source: the user's own or what an erasure kept of the subscription. */
     private function storedRevision(MembershipChange $change, bool $lock): ?int
     {
         $query = $this->db->table(self::SOURCES)->where('user_id', $change->userId)->where('source', self::SUBSCRIPTION)->where('ref', $change->environment);
-        $stored = ($lock ? $query->lockForUpdate() : $query)->value('revision');
+        $revisions = [($lock ? $query->lockForUpdate() : $query)->value('revision')];
 
-        if ($stored === null && $change->subscriptionId !== '') {
-            $stored = $this->db->table(self::ERASED)->where('environment', $change->environment)->where('subscription_id', $change->subscriptionId)->value('revision');
+        if ($change->subscriptionId !== '') {
+            $erased = $this->db->table(self::ERASED)->where('environment', $change->environment)->where('subscription_id', $change->subscriptionId);
+            // Locking under the levels lock: a plain read could miss a marker an erasure committed while this waited.
+            $revisions[] = ($lock ? $erased->sharedLock() : $erased)->value('revision');
         }
 
-        return $stored === null ? null : (int) $stored;
+        $revisions = array_filter($revisions, static fn ($revision): bool => $revision !== null);
+
+        return $revisions === [] ? null : (int) max($revisions);
     }
 
     private function compare(?int $stored, MembershipChange $change): ?string

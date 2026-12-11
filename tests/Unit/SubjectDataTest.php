@@ -313,7 +313,7 @@ it('gives up without anonymising anything while orders keep arriving during the 
         ->and(array_diff_key(pwSubjectRows($user), [Entitlements::TABLE => 0, 'paywall_orders' => 0]))->toBe(array_diff_key($before, [Entitlements::TABLE => 0, 'paywall_orders' => 0]));
 });
 
-it('does not hold a redelivered revocation for an erased user whose grant never came', function () {
+it('keeps a revocation for an erased user whose grant never came only without the user', function () {
     pwShop(pwSubjectLevels());
     $user = pwSubject();
     pwShared();
@@ -399,4 +399,18 @@ it('leaves every order and right in place when the erasure fails, and finishes o
     expect(PwState::$app->make(SubjectData::class)->erase($user, 'manager:1', 'Art. 17 request'))->toBe(11)
         ->and(pwSubjectRows($user))->toBe(pwErased())
         ->and(DB::table('paywall_orders')->where('order_id', '501')->first())->toMatchObject(['user_id' => 0, 'state' => 'revoked', 'reason' => 'erased']);
+});
+
+it('still answers a replayed change of an erased subscription after the user got another one', function () {
+    pwShop(pwSubjectLevels());
+    $user = pwSubject();
+    pwShared();
+    pwErase($user);
+    $grants = PwState::$app->make(LevelGrants::class);
+    $other = new MembershipChange($user, 'live', 'member', 'plan_member', false, 'renewed', 1, new DateTimeImmutable('2026-12-02 10:00:00'), null, 'sub_other');
+
+    expect($grants->applySubscription($other, 'member'))->toBe(LevelGrants::APPLIED)
+        ->and($grants->seen(pwSubjectChange($user)))->toBe(LevelGrants::EXISTING)
+        ->and($grants->applySubscription(pwSubjectChange($user), Levels::fromConfig(pwSubjectLevels())->highest()->code))->toBe(LevelGrants::EXISTING)
+        ->and(DB::table(LevelGrants::SOURCES)->where('user_id', $user)->value('subscription_id'))->toBe('sub_other');
 });

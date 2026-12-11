@@ -26,7 +26,7 @@ final class Credits
     public const EXISTING = 'existing';
     public const NO_GRANT = 'no_grant';
     public const PENDING_RESULT = 'pending';
-    /** The grant's user was erased (user id 0): a revocation changes nothing and is not held for anyone. */
+    /** The grant's or held revocation's user was erased (user id 0): nothing is taken back for them now. */
     public const ERASED = 'erased';
 
     public const SPENT = 'spent';

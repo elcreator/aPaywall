@@ -27,9 +27,10 @@ used.
 
 An erasure first takes back every right the user holds, then deletes or anonymises their rows. Each order of the user
 ends as if the shop had cancelled it: its rights are revoked and the order is marked `revoked` with the reason
-`erased`, so a paid event replayed later grants nothing. A level source is cleared, and every user-group membership
+`erased`, so a paid event replayed later grants nothing. Level sources are deleted, and every user-group membership
 the package added and no other right needs is removed. A membership an admin gave stays: it is EVO's data, not the
-package's. The access revision is raised, so the user's next request rebuilds the session's groups.
+package's. The access revision is raised, so the user's next request rebuilds the session's groups. All of it runs in
+one transaction: an erasure that fails changes nothing and can be run again.
 
 | Table | On erasure | Why |
 | --- | --- | --- |
@@ -52,7 +53,8 @@ questions in [Legal basis](legal-basis.md).
 
 What aPaywall guarantees against a replay: a paid event of an erased order grants nothing, an `AllowanceGranted`
 already seen adds no credits, an `AllowanceRevoked` is not held for the user, and a membership change of a revision
-already seen gives no level when it carries the subscription id. A newer event still applies: a subscription that keeps running at the provider gives
+already seen gives no level when it carries the id of the subscription the user had at the erasure (a change without
+a subscription id, or of an earlier subscription of the user, is not recognised). A newer event still applies: a subscription that keeps running at the provider gives
 its level or credits again on its next renewal, and a payment event for an order aPaywall never saw grants as usual.
 End the user's subscriptions before the erasure.
 
