@@ -67,7 +67,7 @@ it('gives the level of a subscription without a new sign-in and raises the acces
     expect(pwApply($user, 1, 'plus'))->toBe(LevelGrants::APPLIED)
         ->and(pwGroupsOf($user))->toBe(['Plus readers'])
         ->and(pwGrants()->addedGroups($user))->toBe(['Plus readers'])
-        ->and(pwRevision($user))->toBe(1)
+        ->and(pwBumps($user))->toBe(1)
         ->and(pwLevelOf($user))->toBe('plus')
         ->and($refresher->refresh($session))->toBeTrue()
         ->and($session['webDocgroups'])->toBe([pwDocGroupOf('Plus readers')]);
@@ -95,7 +95,7 @@ it('moves the member between level groups on an upgrade and a downgrade', functi
         ->and(pwApply($user, 3, 'plus', ['reason' => 'downgraded']))->toBe(LevelGrants::APPLIED)
         ->and(pwGroupsOf($user))->toBe(['Plus readers'])
         ->and(pwGrants()->addedGroups($user))->toBe(['Plus readers'])
-        ->and(pwRevision($user))->toBe(3);
+        ->and(pwBumps($user))->toBe(3);
 });
 
 it('never flips a level back on a late or repeated event', function () {
@@ -163,7 +163,7 @@ it('leaves a level group an admin gave alone', function () {
 
     expect(pwApply($user, 1, 'plus'))->toBe(LevelGrants::APPLIED)
         ->and(pwGrants()->addedGroups($user))->toBe([])
-        ->and(pwRevision($user))->toBe(0)
+        ->and(pwBumps($user))->toBe(0)
         ->and(pwApply($user, 2, null))->toBe(LevelGrants::APPLIED)
         ->and(pwGroupsOf($user))->toBe(['Plus readers']);
 });
@@ -227,7 +227,7 @@ it('stores nothing when the level group is missing, so a redelivery applies it',
 
     expect(fn () => pwApply($user, 1, 'pro'))->toThrow(MissingGroup::class, 'Pro readers')
         ->and(DB::table(LevelGrants::SOURCES)->count())->toBe(0)
-        ->and(pwRevision($user))->toBe(0);
+        ->and(pwBumps($user))->toBe(0);
 
     DB::table('membergroup_names')->where('name', 'Renamed')->update(['name' => 'Pro readers']);
 

@@ -14,6 +14,12 @@ All notable changes to this package are recorded here. The format follows
 - Docs: `docs/configuration.md` lists every option of the package and where it is set; a test keeps it complete.
 - README shortened to a pitch, features and install; the manuals moved to new `docs/` pages.
 
+### Fixed
+
+- Erasure deletes the user's row in `paywall_access_revisions` (last, in the same transaction) instead of raising it,
+  and find/export list it. Manager notes of manual levels go to the erasure's audit row and open a `notes_kept`
+  review in aFina's Reviews tab; resolving it clears them. New migration adds `paywall_erasures.kept_notes`.
+
 ### Added
 
 - Data subjects: aPaywall answers aFina's `afina:subject:find|export|erase` for a user id, also while the package

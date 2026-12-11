@@ -9,7 +9,7 @@ use Elcreator\aPaywall\Support\Text;
 use Illuminate\Database\ConnectionInterface;
 
 /**
- * aFina's Reviews tab lists every erasure that kept withdrawal waivers: they lost the user id but are tied to the
+ * aFina's Reviews tab lists every erasure that kept withdrawal waivers or manager notes: they lost the user id but are tied to the
  * person through the order, so the owner deletes them once their retention period ends and then closes the review.
  * Registered only with aFina installed.
  */
@@ -17,6 +17,8 @@ final class ErasureReviews implements ReviewSource
 {
     public const KEY = 'apaywall_erasure';
     public const CODE = 'waivers_kept';
+    /** An erasure that kept no waiver but kept manager notes (text that may name the person). */
+    public const NOTES_CODE = 'notes_kept';
 
     public function __construct(private readonly ConnectionInterface $db)
     {
@@ -39,11 +41,13 @@ final class ErasureReviews implements ReviewSource
 
     public function open(int $page, array $filters = []): array
     {
-        if (($filters['code'] ?? self::CODE) !== self::CODE) {
+        $code = $filters['code'] ?? null;
+
+        if ($code !== null && $code !== self::CODE && $code !== self::NOTES_CODE) {
             return [];
         }
 
-        return $this->query()->orderBy('created_at')->orderBy('id')->forPage(max(1, $page), self::PAGE_SIZE)->get()
+        return $this->query($code)->orderBy('created_at')->orderBy('id')->forPage(max(1, $page), self::PAGE_SIZE)->get()
             ->map(fn (object $row): ReviewItem => $this->item($row))->all();
     }
 
@@ -65,6 +69,8 @@ final class ErasureReviews implements ReviewSource
             'reviewed_by' => mb_substr($actor, 0, 64),
             'review_reason' => mb_substr($reason, 0, 191),
             'reviewed_at' => date('Y-m-d H:i:s'),
+            // The operator has dealt with the notes; the audit row keeps no such text afterwards.
+            'kept_notes' => null,
         ]) : 0;
 
         if ($closed !== 1) {
@@ -72,9 +78,16 @@ final class ErasureReviews implements ReviewSource
         }
     }
 
-    private function query()
+    private function query(?string $code = null)
     {
-        return $this->db->table(SubjectData::ERASURES)->whereNull('review')->where('kept_waivers', '!=', '[]');
+        $query = $this->db->table(SubjectData::ERASURES)->whereNull('review');
+        $notes = static fn ($q) => $q->whereNotNull('kept_notes')->where('kept_notes', '!=', '[]');
+
+        return match ($code) {
+            self::CODE => $query->where('kept_waivers', '!=', '[]'),
+            self::NOTES_CODE => $query->where('kept_waivers', '=', '[]')->where($notes),
+            default => $query->where(static fn ($q) => $q->where('kept_waivers', '!=', '[]')->orWhere($notes)),
+        };
     }
 
     private function item(object $row): ReviewItem
@@ -84,13 +97,21 @@ final class ErasureReviews implements ReviewSource
             (array) json_decode((string) $row->kept_waivers, true),
         );
 
+        $notes = array_map(
+            static fn (array $n): string => $n['source'] . ($n['ref'] !== '' ? ':' . $n['ref'] : '') . ' "' . $n['note'] . '"',
+            (array) json_decode((string) $row->kept_notes, true),
+        );
+        $waivers = $orders !== [];
+        $remedy = ($waivers ? Text::get('erasure_review_remedy', ['orders' => implode(', ', $orders)]) . ' ' : '')
+            . ($notes !== [] ? Text::get('erasure_review_notes', ['notes' => implode('; ', $notes)]) : '');
+
         return new ReviewItem(
             (string) $row->id,
-            self::CODE,
+            $waivers ? self::CODE : self::NOTES_CODE,
             'erasure:' . ($row->erasure_id !== '' ? $row->erasure_id : 'apaywall-' . $row->id),
             new \DateTimeImmutable((string) $row->created_at),
-            Text::get('erasure_review_title', ['count' => count($orders)]),
-            Text::get('erasure_review_remedy', ['orders' => implode(', ', $orders)]),
+            $waivers ? Text::get('erasure_review_title', ['count' => count($orders)]) : Text::get('erasure_review_notes_title', ['count' => count($notes)]),
+            trim($remedy),
             ['orders' => implode(', ', $orders), 'erasure_id' => (string) $row->erasure_id],
         );
     }

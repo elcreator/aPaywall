@@ -435,7 +435,6 @@ class aPaywallServiceProvider extends ServiceProvider
             $app->make(PurchaseReconciler::class),
             $app->make(PurchaseOrders::class),
             $app->make(CourseMembership::class),
-            $app->make(AccessRevision::class),
         ));
         $app->singleton(CheckoutGuard::class, static fn ($app) => new CheckoutGuard(
             $catalog,

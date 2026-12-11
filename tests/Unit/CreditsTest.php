@@ -121,7 +121,7 @@ it('joins the course group of a product got with a credit', function () {
 
     expect(pwCreditService()->spend($user, 'COURSE-Y'))->toBe(Credits::SPENT)
         ->and(pwGroupsOf($user))->toBe(['Course Y readers'])
-        ->and(pwRevision($user))->toBe(1);
+        ->and(pwBumps($user))->toBe(1);
 });
 
 it('validates AllowanceGranted payloads against contract v1', function () {

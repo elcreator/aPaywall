@@ -63,7 +63,7 @@ it('rewrites the session only when the groups or the revision changed', function
     app(AccessRevision::class)->bump($user);
     expect($refresher->refresh($session))->toBeTrue()
         ->and($session['webUserGroupNames'])->toContain('Newsletter readers')
-        ->and($session[SessionRefresher::SESSION_KEY]['revision'])->toBe('0:1')
+        ->and($session[SessionRefresher::SESSION_KEY]['revision'])->toBe('0:' . pwRevision($user))
         ->and($refresher->refresh($session))->toBeFalse();
 })->with(pwLevelSets());
 
@@ -115,13 +115,18 @@ it('counts revisions per user and site-wide', function () {
 
     expect($revisions->token(7))->toBe('0:0');
     $revisions->bump(7);
+    $first = pwRevision(7);
     $revisions->bump(7);
     $revisions->bump(8);
     $revisions->bumpAll();
 
-    expect($revisions->token(7))->toBe('1:2')
-        ->and($revisions->token(8))->toBe('1:1')
+    // A user's first revision is clock-based; later bumps add one.
+    expect($revisions->token(7))->toBe('1:' . (pwRevision(7)))
+        ->and(pwRevision(8))->toBeGreaterThan(1_000_000_000_000_000_000)
+        ->and(pwRevision(7))->toBeGreaterThan(1_000_000_000_000_000_000)
         ->and($revisions->token(9))->toBe('1:0');
+    $revisions->bump(7);
+    expect(pwRevision(7))->toBe($first + 2);
 });
 
 it('bumps the revision on EVO group changes', function (array $config) {
@@ -133,16 +138,17 @@ it('bumps the revision on EVO group changes', function (array $config) {
 
     // UserManager::setGroups() creates the rows through the model.
     MemberGroup::query()->create(['user_group' => pwGroup(pwGroupOf($config, end($codes))), 'member' => $user]);
-    expect($revisions->token($user))->toBe('0:1');
+    $first = pwRevision($user);
+    expect($revisions->token($user))->toBe('0:' . $first);
 
     MemberGroup::query()->where('member', $user)->first()->delete();
-    expect($revisions->token($user))->toBe('0:2');
+    expect($revisions->token($user))->toBe('0:' . ($first + 1));
 
     app('events')->dispatch('evolution.OnUserFormSave', [['mode' => 'upd', 'userid' => $user]]);
-    expect($revisions->token($user))->toBe('0:3');
+    expect($revisions->token($user))->toBe('0:' . ($first + 2));
 
     MembergroupAccess::query()->create(['membergroup' => pwGroup('Newsletter'), 'documentgroup' => 1, 'context' => 1]);
-    expect($revisions->token($user))->toBe('1:3');
+    expect($revisions->token($user))->toBe('1:' . ($first + 2));
 })->with(pwLevelSets());
 
 it('refreshes $_SESSION on OnWebPageInit', function (array $config) {

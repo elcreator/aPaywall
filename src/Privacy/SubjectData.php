@@ -26,7 +26,7 @@ final class SubjectData
     public const REASON = 'erased';
 
     /** Rows deleted on erasure, after the rights in them were taken back. */
-    public const DELETED = [Entitlements::TABLE, LevelGrants::SOURCES, LevelGrants::GROUPS];
+    public const DELETED = [Entitlements::TABLE, LevelGrants::SOURCES, LevelGrants::GROUPS, AccessRevision::TABLE];
 
     /** Rows kept without the user: they deduplicate a replayed event or are records the owner may have to keep. */
     public const ANONYMISED = [PurchaseOrders::TABLE, Credits::TABLE, Credits::REVOCATIONS, Credits::PENDING, Consents::TABLE];
@@ -36,7 +36,6 @@ final class SubjectData
         private readonly PurchaseReconciler $reconciler,
         private readonly PurchaseOrders $orders,
         private readonly CourseMembership $membership,
-        private readonly AccessRevision $revisions,
     ) {
     }
 
@@ -65,6 +64,7 @@ final class SubjectData
             // The two tables without an id column are ordered by their primary key.
             foreach (match ($table) {
                 LevelGrants::GROUPS => ['group_name'],
+                AccessRevision::TABLE => ['user_id'],
                 PurchaseOrders::TABLE => ['order_source', 'order_id', 'environment'],
                 default => ['id'],
             } as $column) {
@@ -175,6 +175,12 @@ final class SubjectData
             $this->db->table(LevelGrants::ERASED)->where($key)->where('revision', '<', (int) $row->revision)->update(['revision' => (int) $row->revision]);
         }
 
+        // A manager's note can name the person: kept for the operator's review, without the user id.
+        $notes = $this->db->table(LevelGrants::SOURCES)->where('user_id', $userId)->where('note', '!=', '')->orderBy('id')
+            ->get(['source', 'ref', 'note'])
+            ->map(static fn ($row): array => ['source' => (string) $row->source, 'ref' => (string) $row->ref, 'note' => (string) $row->note])
+            ->all();
+
         // Without a right or a level left, sync() leaves every membership the package added, never an admin's.
         $this->db->table(LevelGrants::SOURCES)->where('user_id', $userId)->delete();
         $this->db->table(Entitlements::TABLE)->where('user_id', $userId)->whereNull('revoked_at')
@@ -184,7 +190,7 @@ final class SubjectData
             $this->membership->sync($userId, $group);
         }
 
-        foreach (array_diff(self::DELETED, [LevelGrants::SOURCES]) as $table) {
+        foreach (array_diff(self::DELETED, [LevelGrants::SOURCES, AccessRevision::TABLE]) as $table) {
             $this->db->table($table)->where('user_id', $userId)->delete();
         }
 
@@ -192,7 +198,8 @@ final class SubjectData
             $this->db->table($table)->where('user_id', $userId)->update(['user_id' => 0]);
         }
 
-        $this->revisions->bump($userId);
+        // Last, after everything above that raises it: the next request finds no revision and rebuilds the groups.
+        $this->db->table(AccessRevision::TABLE)->where('user_id', $userId)->delete();
         // A kept waiver is an open review (ErasureReviews) until the owner's retention period is dealt with.
         $this->db->table(self::ERASURES)->insert([
             'erasure_id' => mb_substr((string) $erasureId, 0, 64),
@@ -200,6 +207,7 @@ final class SubjectData
             'reason' => mb_substr(trim($reason), 0, 191),
             'erased_rows' => $erased,
             'kept_waivers' => json_encode($waivers, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
+            'kept_notes' => json_encode($notes, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
             'created_at' => date('Y-m-d H:i:s'),
         ]);
 
