@@ -119,16 +119,8 @@ final class AllowanceSubscriber implements EventSubscriberInterface
             return DeliveryOutcome::succeeded(['skipped' => 'other_allowance']);
         }
 
-        $revocation = RevocationContract::revocation($payload);
-        $credits = ($this->credits)();
-        $outcome = $credits->revoke($revocation);
-
-        // The history lane is unordered: keep it in aPaywall's storage; the grant applies it on arrival.
-        if ($outcome['result'] === Credits::NO_GRANT) {
-            $credits->holdRevocation($revocation);
-
-            return DeliveryOutcome::succeeded(['result' => Credits::PENDING_RESULT, 'asked' => $outcome['asked'], 'revoked' => 0]);
-        }
+        // The history lane is unordered: a revocation before its grant is kept and applied when the grant arrives.
+        $outcome = ($this->credits)()->revokeOrHold(RevocationContract::revocation($payload));
 
         return DeliveryOutcome::succeeded(['result' => $outcome['result'], 'asked' => $outcome['asked'], 'revoked' => $outcome['revoked']]);
     }

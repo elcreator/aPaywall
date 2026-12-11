@@ -467,6 +467,54 @@ it('keeps an AllowanceRevoked that came before its grant and applies it once, wh
         ->and(PwState::$app->make(Credits::class)->balance($user))->toBe(1);
 });
 
+it('applies a revocation whose grant lands between its check and its hold', function () {
+    pwAfina();
+    $user = pwUser();
+    $window = ['period_start' => gmdate('Y-m-d\TH:i:s\Z', time() - 86400), 'period_end' => gmdate('Y-m-d\TH:i:s\Z', time() + 86400 * 29)];
+    $grant = pwAllowanceEvent(pwAllowance($user, ['quantity' => 3] + $window));
+    $armed = true;
+    // The concurrent grant: inserted and its pending scan done right after the revocation found no grant.
+    DB::listen(function ($query) use (&$armed, $grant): void {
+        $sql = strtolower($query->sql);
+
+        if ($armed && str_starts_with($sql, 'select') && str_contains($sql, 'paywall_credit_grants')) {
+            $armed = false;
+            pwDeliver($grant, PW_CREDITS);
+        }
+    });
+
+    expect(pwDeliver(pwRevocationEvent(pwRevocation($user, 1, 2)), PW_CREDITS)->receipt)->toBe(['result' => 'revoked', 'asked' => 2, 'revoked' => 2])
+        ->and($armed)->toBeFalse()
+        ->and(PwState::$app->make(Credits::class)->balance($user))->toBe(1)
+        ->and(DB::table('paywall_credit_pending_revocations')->count())->toBe(0)
+        ->and(DB::table('paywall_credit_revocations')->count())->toBe(1);
+});
+
+it('serializes the grant and the revocation of one allowance on its lock', function () {
+    pwAfina();
+    $user = pwUser();
+    $window = ['period_start' => gmdate('Y-m-d\TH:i:s\Z', time() - 86400), 'period_end' => gmdate('Y-m-d\TH:i:s\Z', time() + 86400 * 29)];
+    $log = new ArrayObject();
+    DB::listen(function ($query) use ($log): void {
+        $sql = strtolower($query->sql);
+
+        if (str_starts_with($sql, 'select') && str_contains($sql, 'paywall_locks')) {
+            $log[] = 'lock:' . $query->bindings[0];
+        } elseif (preg_match('/^(select|insert).*paywall_credit_(grants|pending_revocations)/', $sql, $m)) {
+            $log[] = $m[1] . ':' . $m[2];
+        }
+    });
+
+    pwDeliver(pwRevocationEvent(pwRevocation($user, 1, 2)), PW_CREDITS);
+    pwDeliver(pwAllowanceEvent(pwAllowance($user, ['quantity' => 3] + $window)), PW_CREDITS);
+    $locks = array_values(array_filter($log->getArrayCopy(), static fn (string $entry) => str_starts_with($entry, 'lock:allowance:')));
+
+    expect($locks)->toHaveCount(2)
+        ->and($locks[0])->toBe($locks[1])
+        ->and($log[0])->toBe($locks[0])
+        ->and($log[array_search('insert:grants', $log->getArrayCopy(), true) - 1])->toBe($locks[0]);
+});
+
 it('never takes the balance below zero from a revocation held before its grant', function () {
     pwAfina();
     $user = pwUser();

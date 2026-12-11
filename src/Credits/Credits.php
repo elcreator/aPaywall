@@ -58,6 +58,7 @@ final class Credits
         }
 
         return $this->db->transaction(function () use ($grant): bool {
+            $this->locks->take(Locks::allowance($grant->environment, $grant->allowanceId));
             $new = $this->db->table(self::TABLE)->insertOrIgnore([
                 'allowance_id' => $grant->allowanceId,
                 'user_id' => $grant->userId,
@@ -91,8 +92,39 @@ final class Credits
         }
     }
 
+    /**
+     * Revokes, or holds the revocation until its grant arrives. The allowance lock serializes this with grant(),
+     * so a grant never scans the held revocations between the check and the hold; the recheck after holding
+     * covers a grant that slipped in anyway.
+     *
+     * @return array{result: string, asked: int, revoked: int} result is REVOKED, EXISTING or PENDING_RESULT
+     */
+    public function revokeOrHold(CreditRevocation $revocation): array
+    {
+        return $this->db->transaction(function () use ($revocation): array {
+            $this->locks->take(Locks::allowance($revocation->environment, $revocation->allowanceId));
+            $outcome = $this->revoke($revocation);
+
+            if ($outcome['result'] !== self::NO_GRANT) {
+                return $outcome;
+            }
+
+            $this->holdRevocation($revocation);
+            $outcome = $this->revoke($revocation);
+
+            if ($outcome['result'] === self::NO_GRANT) {
+                return ['result' => self::PENDING_RESULT, 'asked' => $revocation->asked, 'revoked' => 0];
+            }
+
+            $this->db->table(self::PENDING)->where('allowance_id', $revocation->allowanceId)->where('environment', $revocation->environment)
+                ->where('revision', $revocation->revision)->delete();
+
+            return $outcome;
+        });
+    }
+
     /** Keeps a revocation whose grant is not here yet until the grant arrives; a repeat of a revision changes nothing. */
-    public function holdRevocation(CreditRevocation $revocation): void
+    private function holdRevocation(CreditRevocation $revocation): void
     {
         $this->db->table(self::PENDING)->insertOrIgnore([
             'allowance_id' => $revocation->allowanceId,
