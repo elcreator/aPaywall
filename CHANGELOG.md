@@ -16,6 +16,10 @@ All notable changes to this package are recorded here. The format follows
 
 ### Added
 
+- Data subjects: aPaywall answers aFina's `afina:subject:find|export|erase` for a user id, also while the package
+  is off. Export lists the user's rights, orders, credits, waivers and level sources. Erasure takes back the user's
+  rights and the memberships the package added, deletes rights and level sources, and keeps orders, credit records
+  and withdrawal waivers without the user id ([Data subjects](docs/privacy.md)).
 - `AllowanceRevoked` (contract v1) in the credits consumer: after a refund it takes back at most the unused credits
   of the grant, once per `allowance_id` and `revision`; spent credits and products got with a credit stay and the
   balance never goes below 0. What was asked, proposed and taken back is shown by `paywall.level` under `credits`.

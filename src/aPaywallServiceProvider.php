@@ -34,6 +34,8 @@ use Elcreator\aPaywall\Integration\Afina\MembershipSubscriber;
 use Elcreator\aPaywall\Integration\Afina\OrderLoader;
 use Elcreator\aPaywall\Levels\InvalidLevelConfig;
 use Elcreator\aPaywall\Levels\Levels;
+use Elcreator\aPaywall\Privacy\SubjectData;
+use Elcreator\aPaywall\Privacy\SubjectListener;
 use Elcreator\aPaywall\Purchases\Catalog;
 use Elcreator\aPaywall\Purchases\CourseGroups;
 use Elcreator\aPaywall\Purchases\CourseMembership;
@@ -109,6 +111,11 @@ class aPaywallServiceProvider extends ServiceProvider
 
         // Also when off: a payment that arrives as an event still grants its access.
         self::subscribe($this->app);
+
+        // Also when off: what the package stores stays subject to export and erasure.
+        if ($this->app->bound('events')) {
+            $this->app['events']->listen(SubjectListener::EVENT, new SubjectListener(fn (): SubjectData => $this->app->make(SubjectData::class)));
+        }
     }
 
     /** The top-level `enabled` switch (APAYWALL_ENABLED). */
@@ -414,6 +421,12 @@ class aPaywallServiceProvider extends ServiceProvider
         ));
         $app->singleton(WithdrawalSettings::class, static fn () => WithdrawalSettings::fromConfig((array) ($settings()['withdrawal'] ?? [])));
         $app->singleton(Consents::class, static fn ($app) => new Consents($db($app)));
+        $app->singleton(SubjectData::class, static fn ($app) => new SubjectData(
+            $db($app),
+            $app->make(PurchaseReconciler::class),
+            $app->make(CourseMembership::class),
+            $app->make(AccessRevision::class),
+        ));
         $app->singleton(CheckoutGuard::class, static fn ($app) => new CheckoutGuard(
             $catalog,
             $app->make(WithdrawalSettings::class),

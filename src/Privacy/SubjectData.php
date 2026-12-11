@@ -1,0 +1,152 @@
+<?php
+
+namespace Elcreator\aPaywall\Privacy;
+
+use Elcreator\aPaywall\Access\AccessRevision;
+use Elcreator\aPaywall\Credits\Credits;
+use Elcreator\aPaywall\Purchases\CourseMembership;
+use Elcreator\aPaywall\Purchases\Entitlements;
+use Elcreator\aPaywall\Purchases\PurchaseOrders;
+use Elcreator\aPaywall\Purchases\PurchaseReconciler;
+use Elcreator\aPaywall\Subscriptions\LevelGrants;
+use Elcreator\aPaywall\Withdrawal\Consents;
+use Illuminate\Database\ConnectionInterface;
+
+/**
+ * Everything aPaywall holds about one web user, found, exported and erased by user id (the package
+ * stores no email). What each table does on erasure is listed in docs/privacy.md.
+ */
+final class SubjectData
+{
+    /** The revoke reason and order state reason an erasure leaves. */
+    public const REASON = 'erased';
+
+    /** Rows deleted on erasure, after the rights in them were taken back. */
+    public const DELETED = [Entitlements::TABLE, LevelGrants::SOURCES, LevelGrants::GROUPS, Credits::PENDING];
+
+    /** Rows kept without the user: they deduplicate a replayed event or are records the owner may have to keep. */
+    public const ANONYMISED = [PurchaseOrders::TABLE, Credits::TABLE, Credits::REVOCATIONS, Consents::TABLE];
+
+    public function __construct(
+        private readonly ConnectionInterface $db,
+        private readonly PurchaseReconciler $reconciler,
+        private readonly CourseMembership $membership,
+        private readonly AccessRevision $revisions,
+    ) {
+    }
+
+    /** @return array<string, int> rows of the user per table, only tables that hold some */
+    public function count(int $userId): array
+    {
+        $counts = [];
+
+        foreach (self::tables() as $table) {
+            if ($userId > 0 && ($n = $this->db->table($table)->where('user_id', $userId)->count()) > 0) {
+                $counts[$table] = $n;
+            }
+        }
+
+        return $counts;
+    }
+
+    /** @return array<string, list<array<string, mixed>>> the user's rows per table, as stored */
+    public function export(int $userId): array
+    {
+        $out = [];
+
+        foreach (array_keys($this->count($userId)) as $table) {
+            $query = $this->db->table($table)->where('user_id', $userId);
+
+            // The two tables without an id column are ordered by their primary key.
+            foreach (match ($table) {
+                LevelGrants::GROUPS => ['group_name'],
+                PurchaseOrders::TABLE => ['order_source', 'order_id', 'environment'],
+                default => ['id'],
+            } as $column) {
+                $query->orderBy($column);
+            }
+
+            $out[$table] = $query->get()->map(static fn ($row): array => (array) $row)->all();
+        }
+
+        return $out;
+    }
+
+    /**
+     * Takes back every right of the user, then deletes or anonymises their rows. Each order ends as a
+     * cancellation would, so a replayed paid event grants nothing again.
+     *
+     * @return int rows deleted or anonymised
+     */
+    public function erase(int $userId, string $actor, string $reason): int
+    {
+        if (trim($actor) === '' || trim($reason) === '') {
+            throw new \InvalidArgumentException('Erasure needs an actor and a reason.');
+        }
+
+        // Every row counted here is deleted or anonymised below; a membership release also drops some on its own.
+        $erased = array_sum($this->count($userId));
+
+        if ($erased === 0) {
+            return 0;
+        }
+
+        // One transaction per order: each takes its order row before the user's locks (Support\Locks order).
+        foreach ($this->orders($userId) as [$source, $orderId, $environment]) {
+            $this->reconciler->ended($source, $orderId, $environment, self::REASON);
+        }
+
+        $this->db->transaction(function () use ($userId): void {
+            $groups = array_merge(
+                $this->db->table(Entitlements::TABLE)->where('user_id', $userId)->where('group_name', '!=', '')->pluck('group_name')->all(),
+                $this->db->table(LevelGrants::GROUPS)->where('user_id', $userId)->pluck('group_name')->all(),
+            );
+            $locked = $this->membership->lock($userId, array_values(array_unique(array_map('strval', $groups))), false);
+
+            // Without a right or a level left, sync() leaves every membership the package added, never an admin's.
+            $this->db->table(LevelGrants::SOURCES)->where('user_id', $userId)->delete();
+            $this->db->table(Entitlements::TABLE)->where('user_id', $userId)->whereNull('revoked_at')
+                ->update(['revoked_at' => date('Y-m-d H:i:s'), 'revoke_reason' => self::REASON]);
+
+            foreach ($locked as $group) {
+                $this->membership->sync($userId, $group);
+            }
+
+            foreach (self::DELETED as $table) {
+                $this->db->table($table)->where('user_id', $userId)->delete();
+            }
+
+            foreach (self::ANONYMISED as $table) {
+                $this->db->table($table)->where('user_id', $userId)->update(['user_id' => 0]);
+            }
+
+            $this->revisions->bump($userId);
+        });
+
+        return $erased;
+    }
+
+    /** @return list<string> */
+    public static function tables(): array
+    {
+        return array_merge(self::DELETED, self::ANONYMISED);
+    }
+
+    /** @return list<array{0: string, 1: string, 2: string}> the user's orders: source, id, environment */
+    private function orders(int $userId): array
+    {
+        $orders = [];
+        $rows = array_merge(
+            $this->db->table(PurchaseOrders::TABLE)->where('user_id', $userId)->get(['order_source', 'order_id', 'environment'])->all(),
+            $this->db->table(Entitlements::TABLE)->where('user_id', $userId)->where('origin', Entitlements::ORDER)
+                ->get(['order_source', 'order_id', 'environment'])->all(),
+        );
+
+        foreach ($rows as $row) {
+            $key = [(string) $row->order_source, (string) $row->order_id, (string) $row->environment];
+            $orders[implode("\0", $key)] = $key;
+        }
+
+        return array_values($orders);
+    }
+}

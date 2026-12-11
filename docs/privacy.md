@@ -1,0 +1,53 @@
+# Data subjects
+
+aPaywall stores no names, e-mails or addresses. It keeps what a web user bought, which levels they hold and how many
+download credits they have, keyed by the EVO user id. aFina's subject commands find, export and erase these rows:
+
+```bash
+php artisan afina:subject:find --user=42
+php artisan afina:subject:export --user=42
+php artisan afina:subject:erase --user=42 --actor="manager:1" --reason="Art. 17 request" --force
+```
+
+aPaywall answers the `evo.SubjectData` event that the commands fire (see aFina's `docs/privacy.md`). It matches the
+user id only, so name the subject with `--user=42` or `--local=evo_user:42`. An e-mail alone finds nothing here.
+`find` always gets an answer. Export and erase get one only while the owner sets aFina's `privacy.shared_subject` to
+`true`. The listener is registered while the package is off too (`APAYWALL_ENABLED=false`), so the data stays
+subject to export and erasure.
+
+## Export
+
+`export` adds one entry per table that holds rows of the user, with every column as stored: rights and their
+orders, the orders the package has seen, credit grants and revocations (also those still waiting for their grant),
+withdrawal waivers, level sources (a manual level's note and the manager who set it included) and the level
+memberships the package added. Downloads leave no rows: a download link is signed, and nothing is logged when it is
+used.
+
+## Erasure
+
+An erasure first takes back every right the user holds, then deletes or anonymises their rows. Each order of the user
+ends as if the shop had cancelled it: its rights are revoked and the order is marked `revoked` with the reason
+`erased`, so a paid event replayed later grants nothing. A level source is deleted, and every user-group membership
+the package added and no other right needs is removed. A membership an admin gave stays: it is EVO's data, not the
+package's. The access revision is raised, so the user's next request rebuilds the session's groups.
+
+| Table | On erasure | Why |
+| --- | --- | --- |
+| `paywall_entitlements` | Rights revoked, rows deleted | The order or credit spend they came from is kept below, without the user. |
+| `paywall_level_sources` | Deleted | Subscription or manual level; a manual note can name the person. |
+| `paywall_level_groups` | Deleted | Package-added level memberships, removed first. |
+| `paywall_credit_pending_revocations` | Deleted | A refund that waits for a credit grant that never came. |
+| `paywall_orders` | `user_id` set to 0, state `revoked`, reason `erased` | Stops a replayed paid event from granting again. The shop keeps the order itself. |
+| `paywall_credit_grants` | `user_id` set to 0 | The `allowance_id` deduplicates a replayed `AllowanceGranted`. Quantity and spent stay for the books. |
+| `paywall_credit_revocations` | `user_id` set to 0 | Deduplicates a replayed `AllowanceRevoked`. |
+| `paywall_withdrawal_consents` | `user_id` set to 0 | Evidence of the waiver (LB-EU-WAIVER-CONFIRMATION), kept with the order id. Delete it once the owner's retention period ends. |
+| `paywall_access_revisions` | Kept, raised | A counter that holds no data. Deleting it could let a stale session look current. |
+| `paywall_locks` | Kept | Lock names such as `levels:42` hold no data. |
+
+Rows with the user id 0 are not found again by any subject. A waiver or an order row is still tied to the person
+through the order id while the shop keeps the order. The owner decides how long waivers are kept; see the owner
+questions in [Legal basis](legal-basis.md). A payment event that aFina delivers again after the erasure carries the
+user only if aFina still holds it; aFina's own erasure covers its stored events.
+
+Erase without `--force` is a dry run that reports what would go. A real erase needs an actor and a reason. Without
+them aFina lists the package as failed and nothing changes.
