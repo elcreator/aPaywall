@@ -5,6 +5,10 @@ All notable changes to this package are recorded here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- README shortened to a pitch, features and install; the manuals moved to new `docs/` pages.
+
 ### Added
 
 - `docs/legal-basis.md`: the legal basis of the withdrawal waiver, the 14-day period, the stored consent and the

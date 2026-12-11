@@ -1,6 +1,6 @@
 {
   "name": "elcreator/apaywall",
-  "description": "aPaywall: ordered access levels on EVO user groups, server-side teasers, house ads for the lowest levels and cache-safe output, plus one-off products, signed downloads and download credits for Evolution CMS.",
+  "description": "aPaywall helps Evolution CMS publishers and shop owners sell access to content and digital products without a separate membership system, by mapping paid levels onto EVO user groups, recomputing them on every request and serving teasers, signed downloads and cache-safe output.",
   "type": "evolutioncms-plugin",
   "keywords": ["evo", "evocms", "evolution-cms", "paywall", "membership", "teaser", "ads", "downloads"],
   "license": "GPL-3.0-or-later",
