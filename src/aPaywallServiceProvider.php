@@ -84,6 +84,13 @@ use Illuminate\Contracts\Events\Dispatcher;
  */
 class aPaywallServiceProvider extends ServiceProvider
 {
+    /**
+     * Manager icon: a Tabler name for 3.6 (check the installed blade-tabler-icons has it: `svg()` throws on one it
+     * lacks) and Font Awesome 5 for 3.5. No menu entry uses it yet.
+     */
+    public const MODULE_ICON = 'tabler-lock-dollar';
+    public const MODULE_ICON_FALLBACK = 'fa fa-user-lock';
+
     /** Translation namespace, and the config key under `cms.settings`. */
     public const NAME = 'aPaywall';
     public const PACKAGE = 'elcreator/apaywall';

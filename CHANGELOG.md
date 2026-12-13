@@ -5,6 +5,10 @@ All notable changes to this package are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Manager icon constants `MODULE_ICON` (Tabler, for 3.6) and `MODULE_ICON_FALLBACK` (Font Awesome 5, for 3.5).
+
 ### Changed
 
 - The package switch is `enabled` (`APAYWALL_ENABLED`). Off, aPaywall keeps paid content closed and keeps granting
