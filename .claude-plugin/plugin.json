@@ -1,0 +1,15 @@
+{
+  "name": "apaywall",
+  "displayName": "aPaywall for Evolution CMS",
+  "version": "1.0.0",
+  "description": "Explain a member's access level on an Evolution CMS site through eMCP and check the paywall's configuration, read-only.",
+  "author": {
+    "name": "Artur Kyryliuk",
+    "email": "mail@artur.work"
+  },
+  "homepage": "https://github.com/elcreator/aPaywall",
+  "repository": "https://github.com/elcreator/aPaywall",
+  "license": "MIT",
+  "keywords": ["evolution-cms", "mcp", "paywall", "memberships", "apaywall"],
+  "dependencies": ["emcp"]
+}

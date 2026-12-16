@@ -7,6 +7,7 @@ All notable changes to this package are recorded here. The format follows
 
 ### Added
 
+- Agent skill `apaywall` for the `paywall.*` MCP tools (`skills/`, MIT) and its Claude Code plugin manifest.
 - Manager icon constants `MODULE_ICON` (Tabler, for 3.6) and `MODULE_ICON_FALLBACK` (Font Awesome 5, for 3.5).
 
 ### Changed
