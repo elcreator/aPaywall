@@ -77,7 +77,7 @@ renewals (use the `afinasubscriptions` or `afina` skill), or for editing documen
 3. Level missing and no subscription in `sources`: the subscription has not reached
    aPaywall. Run `paywall.health`: look at `problems`, and at `consumers` for the
    environment. Then check the payment with `subscriptions.member` or
-   `afina.deliveries`.
+   `afina.delivery.list`.
 4. Level missing with a source that has `level: null`: that source stopped giving it.
    `reason` says why: `ended` or `grace_expired` for a subscription, `manual` when a
    manager took the level back.
