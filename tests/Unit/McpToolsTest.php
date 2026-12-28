@@ -104,7 +104,7 @@ it('answers paywall.level with the level, its sources and a masked e-mail (scena
         ->and($result['data']['sources'])->toHaveCount(2)
         ->and($result['data']['sources'][0])->toMatchArray(['source' => 'manual', 'level' => 'plus', 'note' => 'Press pass', 'actor' => 'manager:1'])
         ->and($result['data']['sources'][1])->toMatchArray(['source' => 'subscription', 'ref' => 'live', 'level' => 'pro', 'revision' => 2,
-            'past_due' => true, 'access_until' => '2026-12-17 10:00:00', 'plan_code' => 'pro-monthly'])
+            'past_due' => true, 'access_until' => '2026-12-17T10:00:00Z', 'plan_code' => 'pro-monthly'])
         ->and($result['data']['credits'])->toMatchArray(['balance' => 0])
         ->and($result['data']['credits']['revocations'][0])->toMatchArray(['allowance_id' => 'in_1:downloads', 'revision' => 1, 'asked' => 5, 'proposed' => 4, 'revoked' => 3])
         ->and($json)->not->toContain('jane')->not->toContain('example.com');

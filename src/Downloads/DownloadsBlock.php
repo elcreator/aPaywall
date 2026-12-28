@@ -9,6 +9,7 @@ use Elcreator\aPaywall\Purchases\Catalog;
 use Elcreator\aPaywall\Purchases\Rights;
 use Elcreator\aPaywall\Support\Site;
 use Elcreator\aPaywall\Support\Text;
+use Elcreator\aPaywall\Support\Times;
 
 /**
  * `[!aPaywallDownloads!]` for the account and thank-you pages: the reader's downloads with fresh
@@ -82,7 +83,7 @@ final class DownloadsBlock
             . Text::html('credits_balance', ['count' => $balance]);
 
         if ($expiry !== null) {
-            $html .= ' ' . Text::html('credits_expiry', ['date' => $expiry->format('Y-m-d')]);
+            $html .= ' ' . Text::html('credits_expiry', ['date' => $expiry->setTimezone(new \DateTimeZone(Times::zone()))->format('Y-m-d')]);
         }
 
         $html .= '</p>';

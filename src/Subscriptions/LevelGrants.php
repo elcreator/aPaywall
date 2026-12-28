@@ -10,6 +10,7 @@ use Elcreator\aPaywall\Purchases\CourseMembership;
 use Elcreator\aPaywall\Purchases\MissingGroup;
 use Elcreator\aPaywall\Support\Locks;
 use Elcreator\aPaywall\Support\Text;
+use Elcreator\aPaywall\Support\Times;
 use Illuminate\Database\ConnectionInterface;
 
 /**
@@ -213,7 +214,8 @@ final class LevelGrants
     /** @param array<string, mixed> $values */
     private function write(int $userId, string $source, string $ref, array $values): void
     {
-        $values['updated_at'] = date('Y-m-d H:i:s');
+        // The row holds the newest change, so its zone is that of the change.
+        $values = array_merge($values, Times::stamp('updated'), Times::zoneColumns());
         $key = ['user_id' => $userId, 'source' => $source, 'ref' => $ref];
 
         // Under the user's levels lock, so no other writer can insert the row in between.

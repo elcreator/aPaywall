@@ -2,6 +2,7 @@
 
 namespace Elcreator\aPaywall\Purchases;
 
+use Elcreator\aPaywall\Support\Times;
 use Illuminate\Database\ConnectionInterface;
 
 /**
@@ -81,7 +82,7 @@ final class Entitlements
 
         if ($rows !== []) {
             $this->db->table(self::TABLE)->whereIn('id', array_map(static fn ($row) => (int) $row->id, $rows))->whereNull('revoked_at')
-                ->update(['revoked_at' => date('Y-m-d H:i:s'), 'revoke_reason' => substr($reason, 0, 32)]);
+                ->update(Times::stamp('revoked') + ['revoke_reason' => substr($reason, 0, 32)]);
         }
 
         return $rows;
@@ -165,6 +166,6 @@ final class Entitlements
     /** @param array<string, mixed> $values */
     private function insert(array $values): bool
     {
-        return $this->db->table(self::TABLE)->insertOrIgnore($values + ['granted_at' => date('Y-m-d H:i:s')]) > 0;
+        return $this->db->table(self::TABLE)->insertOrIgnore($values + Times::stamp('granted') + Times::zoneColumns()) > 0;
     }
 }

@@ -8,6 +8,7 @@ use Elcreator\aPaywall\Purchases\CourseMembership;
 use Elcreator\aPaywall\Purchases\Entitlements;
 use Elcreator\aPaywall\Purchases\Rights;
 use Elcreator\aPaywall\Support\Locks;
+use Elcreator\aPaywall\Support\Times;
 use Illuminate\Database\ConnectionInterface;
 
 /**
@@ -71,8 +72,7 @@ final class Credits
                 'spent' => 0,
                 'period_start' => self::format($grant->periodStart),
                 'period_end' => self::format($grant->periodEnd),
-                'created_at' => self::format($this->now()),
-            ]) > 0;
+            ] + $this->recorded()) > 0;
 
             if ($new) {
                 $this->applyPending($grant->allowanceId, $grant->environment, $grant->userId);
@@ -155,8 +155,7 @@ final class Credits
             'user_id' => $revocation->userId,
             'asked' => $revocation->asked,
             'proposed' => $revocation->proposed,
-            'created_at' => self::format($this->now()),
-        ]);
+        ] + $this->recorded());
     }
 
     /**
@@ -208,7 +207,7 @@ final class Credits
         }
 
         $this->db->table(self::REVOCATIONS)->insert($key + ['user_id' => $revocation->userId, 'asked' => $revocation->asked,
-            'proposed' => $revocation->proposed, 'revoked' => $revoked, 'created_at' => self::format($this->now())]);
+            'proposed' => $revocation->proposed, 'revoked' => $revoked] + $this->recorded());
 
         return ['result' => self::REVOKED, 'asked' => $revocation->asked, 'revoked' => $revoked];
     }
@@ -224,7 +223,7 @@ final class Credits
                 'asked' => (int) $row->asked,
                 'proposed' => (int) $row->proposed,
                 'revoked' => (int) $row->revoked,
-                'created_at' => $row->created_at === null ? null : (string) $row->created_at,
+                'created_at' => Times::utc($row->created_ts, $row->created_at, 'UTC'),
             ])->all();
     }
 
@@ -324,6 +323,14 @@ final class Credits
         return $this->db->table(self::TABLE)->where('user_id', $userId)->whereIn('environment', $this->entitlements->environments())
             ->where('period_end', '>', self::format($this->now()))
             ->where('period_start', '<=', self::format($this->now()));
+    }
+
+    /** @return array<string, int|string> when a row is made: UTC text, seconds and the website's zone */
+    private function recorded(): array
+    {
+        $now = $this->now();
+
+        return ['created_at' => self::format($now), 'created_ts' => $now->getTimestamp()] + Times::zoneColumns();
     }
 
     private function now(): \DateTimeImmutable
