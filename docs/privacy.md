@@ -39,7 +39,8 @@ log, and is answered as stored, without `Z`.
 
 Upgrading: stop queue and aFina delivery workers and put the site in maintenance, update the package, run
 `php artisan migrate`, then start them again. A worker still running the previous version writes text times only;
-those rows have no seconds and no zone and are read in the website's zone.
+those rows have no seconds and no zone and are read in the website's zone. New code before the migration cannot
+write these rows (the columns are missing), and the copy of a checkout waiver is only logged.
 
 ## Erasure
 

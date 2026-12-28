@@ -17,6 +17,7 @@ beforeEach(function (): void {
 
 afterEach(function (): void {
     Times::$clock = null;
+    unset(PaywallTestCore::$config['site_timezone']);
     date_default_timezone_set($this->zone);
 });
 
@@ -138,10 +139,46 @@ it('shows the website day on which credits lapse', function (): void {
     pwAt('Pacific/Auckland', gmdate('Y-m-d H:i:s'));
     $user = pwUser();
     // 31 December in UTC, 1 January in Auckland.
-    $end = (new DateTimeImmutable('first day of january next year', new DateTimeZone('UTC')))->modify('-30 minutes');
+    $end = (new DateTimeImmutable('first day of january next year midnight', new DateTimeZone('UTC')))->modify('-30 minutes');
     pwCredits($user, 1, 'a-1', '-1 day', $end->format('Y-m-d H:i:sP'));
     PwState::$site->userId = $user;
 
     expect(app()->make(\Elcreator\aPaywall\Downloads\DownloadsBlock::class)->render(['credit' => '1']))
-        ->toContain('lapse on ' . $end->setTimezone(new DateTimeZone('Pacific/Auckland'))->format('Y-m-d'));
+        ->toContain('lapse on ' . ((int) $end->format('Y') + 1) . '-01-01');
+});
+
+it('stamps the rows the package writes and reads them in their own zone', function (): void {
+    $at = pwAt('America/New_York', '2027-01-01 05:30:00');
+    $user = pwUser();
+    pwBuy($user, ['PACK-ALPHA']);
+    pwCredits($user, 2, 'a-1');
+    app()->make(Credits::class)->revoke(new CreditRevocation('a-1', $user, 'live', 1, 1, 1));
+    $change = pwMembership($user, 1, 'plus', ['changed_at' => '2027-01-01T05:00:00Z', 'access_until' => '2027-02-01T05:00:00Z']);
+    app()->make(LevelGrants::class)->applySubscription(\Elcreator\aPaywall\Subscriptions\MembershipContract::change($change), 'plus');
+    $stamp = ['day_zone' => 'America/New_York', 'day_zone_from' => 'recorded'];
+
+    expect((array) DB::table(Entitlements::TABLE)->first())->toMatchArray($stamp + ['granted_ts' => $at])
+        ->and((array) DB::table(Credits::TABLE)->first())->toMatchArray($stamp)
+        ->and((array) DB::table(Credits::REVOCATIONS)->first())->toMatchArray($stamp)
+        ->and((array) DB::table(LevelGrants::SOURCES)->first())->toMatchArray($stamp + ['updated_ts' => $at]);
+
+    // Credits have their own clock: the seconds and the UTC text are one instant.
+    foreach ([Credits::TABLE, Credits::REVOCATIONS] as $table) {
+        $row = DB::table($table)->first();
+        expect(gmdate('Y-m-d H:i:s', (int) $row->created_ts))->toBe($row->created_at);
+    }
+
+    // The website moves: a recorded row keeps its zone and its moment.
+    PaywallTestCore::$config['site_timezone'] = 'Pacific/Auckland';
+    $export = app()->make(SubjectData::class)->export($user);
+
+    expect($export[LevelGrants::SOURCES][0])->toMatchArray(['updated_at' => '2027-01-01T05:30:00Z',
+        'changed_at' => '2027-01-01T05:00:00Z', 'access_until' => '2027-02-01T05:00:00Z'])
+        ->and($export[Entitlements::TABLE][0]['granted_at'])->toBe('2027-01-01T05:30:00Z')
+        ->and($export[Credits::TABLE][0]['created_at'])->toEndWith('Z');
+
+    PaywallTestCore::$config['site_timezone'] = 'America/New_York';
+    app()->make(SubjectData::class)->erase($user, 'manager:1', 'request');
+
+    expect((array) DB::table(SubjectData::ERASURES)->first())->toMatchArray($stamp + ['created_ts' => $at]);
 });

@@ -235,7 +235,7 @@ final class SubjectData
         foreach ($row as $column => $value) {
             $moment = str_ends_with((string) $column, '_at');
 
-            if (!$moment && $column !== 'period_start' && $column !== 'period_end') {
+            if (!$moment && !in_array($column, ['period_start', 'period_end', 'access_until'], true)) {
                 continue;
             }
 
