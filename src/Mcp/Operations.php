@@ -13,6 +13,7 @@ use Elcreator\aPaywall\Paywall;
 use Elcreator\aPaywall\Credits\Credits;
 use Elcreator\aPaywall\Subscriptions\LevelGrants;
 use Elcreator\aPaywall\Subscriptions\LevelMap;
+use Elcreator\aPaywall\Support\Times;
 use Elcreator\aPaywall\aPaywallServiceProvider;
 use Illuminate\Contracts\Container\Container;
 
@@ -95,13 +96,13 @@ final class Operations
                 'level' => $row['level'] === null ? null : (string) $row['level'],
                 'revision' => (int) $row['revision'],
                 'past_due' => (bool) $row['past_due'],
-                'access_until' => $row['access_until'] === null ? null : (string) $row['access_until'],
+                'access_until' => Times::utc(null, $row['access_until'], 'UTC'),
                 'reason' => (string) $row['reason'],
                 'note' => (string) $row['note'],
                 'actor' => (string) $row['actor'],
                 'plan_code' => (string) $row['plan_code'],
-                'changed_at' => $row['changed_at'] === null ? null : (string) $row['changed_at'],
-                'updated_at' => $row['updated_at'] === null ? null : (string) $row['updated_at'],
+                'changed_at' => Times::utc(null, $row['changed_at'], 'UTC'),
+                'updated_at' => Times::latest($row['updated_ts'], $row['updated_at'], $row['day_zone']),
             ], $grants->sources($user)),
         ];
     }

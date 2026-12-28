@@ -17,11 +17,31 @@ subject to export and erasure.
 
 ## Export
 
-`export` adds one entry per table that holds rows of the user, with every column as stored: rights and their
+`export` adds one entry per table that holds rows of the user, with every column as stored except that times are
+answered in UTC ([Times](#times)): rights and their
 orders, the orders the package has seen, credit grants and revocations (also those still waiting for their grant),
 withdrawal waivers, level sources (a manual level's note and the manager who set it included) and the level
 memberships the package added. Downloads leave no rows: a download link is signed, and nothing is logged when it is
 used.
+
+## Times
+
+Rows of rights, waivers, credits, level sources and erasures keep each moment as whole seconds since 1970 UTC
+(`granted_ts`, `revoked_ts`, `accepted_ts`, `created_ts`, `reviewed_ts`, `updated_ts`) and the website's zone
+(`site_timezone`) at the time it was recorded (`day_zone`, `day_zone_from` = `recorded`). The older text columns are
+written as before. Export, `paywall.level` and credit revocations answer RFC 3339 with `Z`;
+exported times of tables that keep no zone stay as stored, in the website's time.
+
+The migration fills earlier rows once: it reads their text in the website's **present** `site_timezone` (UTC text,
+such as a waiver's `accepted_at` or a credit's `created_at`, in UTC), marks the zone `assumed` and names it in the
+EVO system log. If the website used another zone when those rows were written, their seconds are off by the
+difference. A time in the hour the clocks repeat in autumn cannot be told apart: it gets no seconds, is named in the
+log, and is answered as stored, without `Z`.
+
+Upgrading: stop queue and aFina delivery workers and put the site in maintenance, update the package, run
+`php artisan migrate`, then start them again. A worker still running the previous version writes text times only;
+those rows have no seconds and no zone and are read in the website's zone. New code before the migration cannot
+write these rows (the columns are missing), and the copy of a checkout waiver is only logged.
 
 ## Erasure
 

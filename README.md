@@ -25,6 +25,8 @@ composer require elcreator/apaywall
 php artisan migrate
 ```
 
+Upgrading: stop workers and put the site in maintenance first ([Times](docs/privacy.md#times)).
+
 ## Quick start
 
 1. Define your levels in `core/custom/config/cms/settings/aPaywall.php` (see `config/aPaywall.php`):

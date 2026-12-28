@@ -3,6 +3,7 @@
 namespace Elcreator\aPaywall\Withdrawal;
 
 use Elcreator\aPaywall\Support\Locks;
+use Elcreator\aPaywall\Support\Times;
 use Illuminate\Database\ConnectionInterface;
 
 /**
@@ -38,8 +39,8 @@ final class Consents
                 'period_days' => max(0, $periodDays),
                 'skus' => json_encode(array_values($skus), JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES),
                 'accepted_at' => $acceptedAt,
-                'created_at' => date('Y-m-d H:i:s'),
-            ]) > 0;
+                'accepted_ts' => (new \DateTimeImmutable($acceptedAt, new \DateTimeZone('UTC')))->getTimestamp(),
+            ] + Times::stamp('created') + Times::zoneColumns()) > 0;
         });
     }
 
@@ -58,7 +59,8 @@ final class Consents
             'text_version' => (string) $row->text_version,
             'period_days' => (int) $row->period_days,
             'skus' => array_values(array_map('strval', (array) json_decode((string) $row->skus, true))),
-            'accepted_at' => (string) $row->accepted_at,
+            // UTC, from the seconds where the row has them.
+            'accepted_at' => $row->accepted_ts === null ? (string) $row->accepted_at : gmdate('Y-m-d H:i:s', (int) $row->accepted_ts),
         ];
     }
 }

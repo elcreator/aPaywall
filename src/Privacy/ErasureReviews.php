@@ -6,6 +6,7 @@ use Elcreator\aFina\Review\ReviewException;
 use Elcreator\aFina\Review\ReviewItem;
 use Elcreator\aFina\Review\ReviewSource;
 use Elcreator\aPaywall\Support\Text;
+use Elcreator\aPaywall\Support\Times;
 use Illuminate\Database\ConnectionInterface;
 
 /**
@@ -36,7 +37,16 @@ final class ErasureReviews implements ReviewSource
 
     public function openCount(?\DateTimeInterface $since = null): int
     {
-        return $this->query()->when($since !== null, static fn ($q) => $q->where('created_at', '>=', $since->format('Y-m-d H:i:s')))->count();
+        if ($since === null) {
+            return $this->query()->count();
+        }
+
+        $from = $since->getTimestamp();
+        // Rows without seconds hold the wall time of their own zone; of two moments the later one, so none is missed.
+        $older = $this->query()->whereNull('created_ts')->whereNotNull('created_at')->get(['created_at', 'day_zone'])
+            ->filter(static fn (object $row): bool => max(Times::moments((string) $row->created_at, $row->day_zone ?: Times::zone())) >= $from);
+
+        return $this->query()->where('created_ts', '>=', $from)->count() + $older->count();
     }
 
     public function open(int $page, array $filters = []): array
@@ -47,7 +57,7 @@ final class ErasureReviews implements ReviewSource
             return [];
         }
 
-        return $this->query($code)->orderBy('created_at')->orderBy('id')->forPage(max(1, $page), self::PAGE_SIZE)->get()
+        return $this->query($code)->orderBy('id')->forPage(max(1, $page), self::PAGE_SIZE)->get()
             ->map(fn (object $row): ReviewItem => $this->item($row))->all();
     }
 
@@ -68,10 +78,9 @@ final class ErasureReviews implements ReviewSource
             'review' => $how,
             'reviewed_by' => mb_substr($actor, 0, 64),
             'review_reason' => mb_substr($reason, 0, 191),
-            'reviewed_at' => date('Y-m-d H:i:s'),
             // The operator has dealt with the notes; the audit row keeps no such text afterwards.
             'kept_notes' => null,
-        ]) : 0;
+        ] + Times::stamp('reviewed')) : 0;
 
         if ($closed !== 1) {
             throw new ReviewException('Erasure review ' . mb_substr($id, 0, 32) . ' is unknown or not open.');
@@ -88,6 +97,14 @@ final class ErasureReviews implements ReviewSource
             self::NOTES_CODE => $query->where('kept_waivers', '=', '[]')->where($notes),
             default => $query->where(static fn ($q) => $q->where('kept_waivers', '!=', '[]')->orWhere($notes)),
         };
+    }
+
+    private static function recordedAt(object $row): \DateTimeImmutable
+    {
+        $zone = new \DateTimeZone((string) ($row->day_zone ?? '') ?: Times::zone());
+
+        return $row->created_ts === null ? new \DateTimeImmutable((string) $row->created_at, $zone)
+            : (new \DateTimeImmutable('@' . $row->created_ts))->setTimezone($zone);
     }
 
     private function item(object $row): ReviewItem
@@ -109,7 +126,7 @@ final class ErasureReviews implements ReviewSource
             (string) $row->id,
             $waivers ? self::CODE : self::NOTES_CODE,
             'erasure:' . ($row->erasure_id !== '' ? $row->erasure_id : 'apaywall-' . $row->id),
-            new \DateTimeImmutable((string) $row->created_at),
+            self::recordedAt($row),
             $waivers ? Text::get('erasure_review_title', ['count' => count($orders)]) : Text::get('erasure_review_notes_title', ['count' => count($notes)]),
             trim($remedy),
             ['orders' => implode(', ', $orders), 'erasure_id' => (string) $row->erasure_id],

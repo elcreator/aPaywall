@@ -9,6 +9,7 @@ use Elcreator\aPaywall\Purchases\Entitlements;
 use Elcreator\aPaywall\Purchases\PurchaseOrders;
 use Elcreator\aPaywall\Purchases\PurchaseReconciler;
 use Elcreator\aPaywall\Subscriptions\LevelGrants;
+use Elcreator\aPaywall\Support\Times;
 use Elcreator\aPaywall\Withdrawal\Consents;
 use Illuminate\Database\ConnectionInterface;
 use Illuminate\Database\Query\Builder;
@@ -30,6 +31,15 @@ final class SubjectData
 
     /** Rows kept without the user: they deduplicate a replayed event or are records the owner may have to keep. */
     public const ANONYMISED = [PurchaseOrders::TABLE, Credits::TABLE, Credits::REVOCATIONS, Credits::PENDING, Consents::TABLE];
+
+    /** Columns that hold UTC text; every other `_at` column of these tables holds the website's wall time. */
+    private const UTC_COLUMNS = [
+        Credits::TABLE => ['period_start', 'period_end', 'created_at'],
+        Credits::REVOCATIONS => ['created_at'],
+        Credits::PENDING => ['created_at'],
+        Consents::TABLE => ['accepted_at'],
+        LevelGrants::SOURCES => ['access_until', 'changed_at'],
+    ];
 
     public function __construct(
         private readonly ConnectionInterface $db,
@@ -53,7 +63,10 @@ final class SubjectData
         return $counts;
     }
 
-    /** @return array<string, list<array<string, mixed>>> the user's rows per table, as stored */
+    /**
+     * @return array<string, list<array<string, mixed>>> the user's rows per table, as stored except that the
+     *         `_at` times are RFC 3339 with `Z`
+     */
     public function export(int $userId): array
     {
         $out = [];
@@ -71,7 +84,7 @@ final class SubjectData
                 $query->orderBy($column);
             }
 
-            $out[$table] = $query->get()->map(static fn ($row): array => (array) $row)->all();
+            $out[$table] = $query->get()->map(static fn ($row): array => self::times($table, (array) $row))->all();
         }
 
         return $out;
@@ -184,7 +197,7 @@ final class SubjectData
         // Without a right or a level left, sync() leaves every membership the package added, never an admin's.
         $this->db->table(LevelGrants::SOURCES)->where('user_id', $userId)->delete();
         $this->db->table(Entitlements::TABLE)->where('user_id', $userId)->whereNull('revoked_at')
-            ->update(['revoked_at' => date('Y-m-d H:i:s'), 'revoke_reason' => self::REASON]);
+            ->update(Times::stamp('revoked') + ['revoke_reason' => self::REASON]);
 
         foreach ($locked as $group) {
             $this->membership->sync($userId, $group);
@@ -208,10 +221,37 @@ final class SubjectData
             'erased_rows' => $erased,
             'kept_waivers' => json_encode($waivers, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
             'kept_notes' => json_encode($notes, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
-            'created_at' => date('Y-m-d H:i:s'),
-        ]);
+        ] + Times::stamp('created') + Times::zoneColumns());
 
         return $erased;
+    }
+
+    /**
+     * @param array<string, mixed> $row
+     * @return array<string, mixed>
+     */
+    private static function times(string $table, array $row): array
+    {
+        foreach ($row as $column => $value) {
+            $moment = str_ends_with((string) $column, '_at');
+
+            if (!$moment && !in_array($column, ['period_start', 'period_end', 'access_until'], true)) {
+                continue;
+            }
+
+            $utc = in_array($column, self::UTC_COLUMNS[$table] ?? [], true);
+
+            if (!$utc && !array_key_exists('day_zone', $row)) {
+                continue; // The table keeps no zone, so the text stays as stored: the website may have moved since.
+            }
+
+            $zone = $utc ? 'UTC' : $row['day_zone'];
+            $seconds = $moment ? $row[substr((string) $column, 0, -3) . '_ts'] ?? null : null;
+            $row[$column] = $table === LevelGrants::SOURCES && $column === 'updated_at'
+                ? Times::latest($seconds, $value, $zone) : Times::utc($seconds, $value, $zone);
+        }
+
+        return $row;
     }
 
     /** @return list<string> */
