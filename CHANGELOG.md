@@ -7,11 +7,16 @@ All notable changes to this package are recorded here. The format follows
 
 ### Added
 
+- Rights, waivers, credits, level sources and erasures keep UTC seconds and the zone they were recorded in. New
+  migration; earlier rows are read in the website's present zone (marked `assumed`). **Upgrading:** stop workers and
+  put the site in maintenance until `php artisan migrate` has run ([Times](docs/privacy.md#times)).
 - Agent skill `apaywall` for the `paywall.*` MCP tools (`skills/`, MIT) and its Claude Code plugin manifest.
 - Manager icon constants `MODULE_ICON` (Tabler, for 3.6) and `MODULE_ICON_FALLBACK` (Font Awesome 5, for 3.5).
 
 ### Changed
 
+- Data export, `paywall.level` and credit revocations answer times as RFC 3339 in UTC with `Z`; the downloads block
+  shows the day credits lapse in the website's time zone.
 - The package switch is `enabled` (`APAYWALL_ENABLED`). Off, aPaywall keeps paid content closed and keeps granting
   access for payments and renewals that arrive as events, and registers nothing that sells or manages (waiver field
   and snippet, past-due notice, ads, MCP tools, commands). It still serves what was paid: the credit-spend route and

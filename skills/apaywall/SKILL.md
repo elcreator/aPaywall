@@ -43,7 +43,7 @@ renewals (use the `afinasubscriptions` or `afina` skill), or for editing documen
 1. **Ask for the web user id.** `paywall.level` takes an id, never an e-mail. The
    answer shows the e-mail masked; do not try to recover it.
 2. **Explain the level from `sources`.** Each has its `source`, `level`, `reason`,
-   `past_due` and `access_until`; a manual one also has `note` and `actor`. A row with
+   `past_due` and `access_until` (times are UTC, ending in `Z`); a manual one also has `note` and `actor`. A row with
    `level: null` is a source that gives nothing any more.
 3. **`past_due` is a warning, not a lock.** The level stays during the grace window.
    The stored flag and `access_until` can be stale; for the current payment state
