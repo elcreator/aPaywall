@@ -88,6 +88,10 @@ it('answers a repeated-hour text without seconds as stored and takes the newer t
 
     expect(Times::utc(null, '2026-10-25 02:30:00'))->toBe('2026-10-25 02:30:00')
         ->and(Times::utc(null, '2026-10-25 03:30:00'))->toBe('2026-10-25T02:30:00Z')
+        // Two hours there, and half an hour on Lord Howe.
+        ->and(Times::ambiguous('2026-10-25 01:30:00', 'Antarctica/Troll'))->toBeTrue()
+        ->and(Times::ambiguous('2026-10-25 03:30:00', 'Antarctica/Troll'))->toBeFalse()
+        ->and(Times::ambiguous('2027-04-04 01:45:00', 'Australia/Lord_Howe'))->toBeTrue()
         ->and(Times::latest(Times::now(), '2026-12-10 12:00:00'))->toBe('2026-12-10T11:00:00Z')
         ->and(Times::latest(Times::now(), '2026-12-10 11:00:00'))->toBe('2026-12-10T10:00:00Z')
         ->and(Times::latest(Times::now() + 5, '2026-10-25 02:30:00'))->toBe('2026-12-10T10:00:05Z');
@@ -103,6 +107,13 @@ it('orders and dates erasure reviews by the moment', function (): void {
     DB::table(SubjectData::ERASURES)->update(['created_ts' => null]);
     expect($reviews->openCount(new DateTimeImmutable('2027-01-01T05:00:00Z')))->toBe(1)
         ->and($reviews->openCount(new DateTimeImmutable('2027-01-01T06:00:00Z')))->toBe(0);
+    // The website moves: the row keeps its zone.
+    foreach (['Pacific/Auckland', 'Pacific/Honolulu'] as $moved) {
+        pwAt($moved, '2027-01-01 05:30:00');
+        expect($reviews->openCount(new DateTimeImmutable('2027-01-01T05:30:00Z')))->toBe(1)
+            ->and($reviews->openCount(new DateTimeImmutable('2027-01-01T05:30:01Z')))->toBe(0);
+    }
+    pwAt('America/New_York', '2027-01-01 05:30:00');
     DB::table(SubjectData::ERASURES)->update(['created_ts' => $at]);
 
     if (interface_exists(\Elcreator\aFina\Review\ReviewSource::class)) {

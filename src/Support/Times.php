@@ -51,16 +51,34 @@ final class Times
     /** Whether the wall time happened twice in the zone (the hour the clocks repeat). */
     public static function ambiguous(string $wall, string $zone): bool
     {
-        $first = new \DateTimeImmutable($wall, new \DateTimeZone($zone));
-        $text = $first->format('Y-m-d H:i:s');
+        return count(self::moments($wall, $zone)) > 1;
+    }
 
-        foreach ([-3600, -1800, 1800, 3600] as $shift) {
-            if ($first->setTimestamp($first->getTimestamp() + $shift)->format('Y-m-d H:i:s') === $text) {
-                return true;
+    /**
+     * The moments a wall time can mean, earliest first: two in the hour (or more) the clocks repeat.
+     *
+     * @return non-empty-list<int>
+     */
+    public static function moments(string $wall, string $zone): array
+    {
+        $at = new \DateTimeImmutable($wall, new \DateTimeZone($zone));
+        $text = $at->format('Y-m-d H:i:s');
+        $utc = $at->getTimestamp() + $at->getOffset();
+        $moments = [$at->getTimestamp()];
+
+        // Every offset in force around that time.
+        foreach ($at->getTimezone()->getTransitions($utc - 172800, $utc + 172800) ?: [] as $transition) {
+            $moment = $utc - $transition['offset'];
+
+            if ($at->setTimestamp($moment)->format('Y-m-d H:i:s') === $text) {
+                $moments[] = $moment;
             }
         }
 
-        return false;
+        $moments = array_values(array_unique($moments));
+        sort($moments);
+
+        return $moments;
     }
 
     /** The seconds of a stored wall time, null when it cannot be told apart. */

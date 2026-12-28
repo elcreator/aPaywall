@@ -37,12 +37,16 @@ final class ErasureReviews implements ReviewSource
 
     public function openCount(?\DateTimeInterface $since = null): int
     {
-        return $this->query()->when($since !== null, static function ($q) use ($since): void {
-            // Rows without seconds hold the website's wall time.
-            $wall = \DateTimeImmutable::createFromInterface($since)->setTimezone(new \DateTimeZone(Times::zone()))->format('Y-m-d H:i:s');
-            $q->where(static fn ($w) => $w->where('created_ts', '>=', $since->getTimestamp())
-                ->orWhere(static fn ($o) => $o->whereNull('created_ts')->where('created_at', '>=', $wall)));
-        })->count();
+        if ($since === null) {
+            return $this->query()->count();
+        }
+
+        $from = $since->getTimestamp();
+        // Rows without seconds hold the wall time of their own zone; of two moments the later one, so none is missed.
+        $older = $this->query()->whereNull('created_ts')->whereNotNull('created_at')->get(['created_at', 'day_zone'])
+            ->filter(static fn (object $row): bool => max(Times::moments((string) $row->created_at, $row->day_zone ?: Times::zone())) >= $from);
+
+        return $this->query()->where('created_ts', '>=', $from)->count() + $older->count();
     }
 
     public function open(int $page, array $filters = []): array

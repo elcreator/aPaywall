@@ -29,7 +29,8 @@ used.
 Rows of rights, waivers, credits, level sources and erasures keep each moment as whole seconds since 1970 UTC
 (`granted_ts`, `revoked_ts`, `accepted_ts`, `created_ts`, `reviewed_ts`, `updated_ts`) and the website's zone
 (`site_timezone`) at the time it was recorded (`day_zone`, `day_zone_from` = `recorded`). The older text columns are
-written as before. Export, `paywall.level` and credit revocations answer RFC 3339 with `Z`.
+written as before. Export, `paywall.level` and credit revocations answer RFC 3339 with `Z`;
+exported times of tables that keep no zone stay as stored, in the website's time.
 
 The migration fills earlier rows once: it reads their text in the website's **present** `site_timezone` (UTC text,
 such as a waiver's `accepted_at` or a credit's `created_at`, in UTC), marks the zone `assumed` and names it in the

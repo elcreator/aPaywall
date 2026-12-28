@@ -239,7 +239,13 @@ final class SubjectData
                 continue;
             }
 
-            $zone = in_array($column, self::UTC_COLUMNS[$table] ?? [], true) ? 'UTC' : ($row['day_zone'] ?? null);
+            $utc = in_array($column, self::UTC_COLUMNS[$table] ?? [], true);
+
+            if (!$utc && !array_key_exists('day_zone', $row)) {
+                continue; // The table keeps no zone, so the text stays as stored: the website may have moved since.
+            }
+
+            $zone = $utc ? 'UTC' : $row['day_zone'];
             $seconds = $moment ? $row[substr((string) $column, 0, -3) . '_ts'] ?? null : null;
             $row[$column] = $table === LevelGrants::SOURCES && $column === 'updated_at'
                 ? Times::latest($seconds, $value, $zone) : Times::utc($seconds, $value, $zone);
