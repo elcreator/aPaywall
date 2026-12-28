@@ -117,8 +117,13 @@ final class Times
      */
     public static function latest(mixed $seconds, mixed $stored, ?string $zone = null): ?string
     {
-        $old = $seconds !== null && $stored !== null ? self::seconds((string) $stored, $zone ?: self::zone()) : null;
+        $old = $seconds !== null && $stored !== null ? self::moments((string) $stored, $zone ?: self::zone()) : [];
 
-        return self::utc($old !== null && $old > (int) $seconds ? $old : $seconds, $stored, $zone);
+        // Written with the seconds, or before them.
+        if ($old === [] || in_array((int) $seconds, $old, true) || max($old) < (int) $seconds) {
+            return self::utc($seconds, $stored, $zone);
+        }
+
+        return self::utc(null, $stored, $zone);
     }
 }

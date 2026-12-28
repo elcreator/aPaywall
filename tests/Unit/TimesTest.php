@@ -94,6 +94,9 @@ it('answers a repeated-hour text without seconds as stored and takes the newer t
         ->and(Times::ambiguous('2027-04-04 01:45:00', 'Australia/Lord_Howe'))->toBeTrue()
         ->and(Times::latest(Times::now(), '2026-12-10 12:00:00'))->toBe('2026-12-10T11:00:00Z')
         ->and(Times::latest(Times::now(), '2026-12-10 11:00:00'))->toBe('2026-12-10T10:00:00Z')
+        // Newer, but which of the two is not known; the second one is told by its own seconds.
+        ->and(Times::latest(Times::seconds('2026-10-24 12:00:00', 'Europe/Bratislava'), '2026-10-25 02:30:00'))->toBe('2026-10-25 02:30:00')
+        ->and(Times::latest(1792891800, '2026-10-25 02:30:00'))->toBe('2026-10-25T01:30:00Z')
         ->and(Times::latest(Times::now() + 5, '2026-10-25 02:30:00'))->toBe('2026-12-10T10:00:05Z');
 });
 
