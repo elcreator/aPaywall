@@ -101,6 +101,10 @@ it('answers a repeated-hour text without seconds as stored and takes the newer t
 });
 
 it('orders and dates erasure reviews by the moment', function (): void {
+    if (APAYWALL_AFINA_PATH === '') {
+        $this->markTestSkipped('aFina source not found: set AFINA_PATH_TEST.');
+    }
+
     $at = pwAt('America/New_York', '2027-01-01 05:30:00');
     pwTimesErasure(1);
     $reviews = new ErasureReviews(DB::connection());
@@ -119,11 +123,9 @@ it('orders and dates erasure reviews by the moment', function (): void {
     pwAt('America/New_York', '2027-01-01 05:30:00');
     DB::table(SubjectData::ERASURES)->update(['created_ts' => $at]);
 
-    if (interface_exists(\Elcreator\aFina\Review\ReviewSource::class)) {
-        expect($reviews->open(1)[0]->createdAt->getTimestamp())->toBe($at);
-        $reviews->resolve((string) DB::table(SubjectData::ERASURES)->value('id'), 'manager:1', 'done');
-        expect((array) DB::table(SubjectData::ERASURES)->first())->toMatchArray(['reviewed_ts' => $at, 'reviewed_at' => '2027-01-01 00:30:00']);
-    }
+    expect($reviews->open(1)[0]->createdAt->getTimestamp())->toBe($at);
+    $reviews->resolve((string) DB::table(SubjectData::ERASURES)->value('id'), 'manager:1', 'done');
+    expect((array) DB::table(SubjectData::ERASURES)->first())->toMatchArray(['reviewed_ts' => $at, 'reviewed_at' => '2027-01-01 00:30:00']);
 });
 
 it('converts earlier rows once, in the present zone, and leaves the repeated hour unsettled', function (): void {
