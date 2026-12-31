@@ -37,6 +37,10 @@ renewals (use the `afinasubscriptions` or `afina` skill), or for editing documen
 - `tools/list` contains `paywall.*` tools. Otherwise eMCP, aFina or aPaywall is
   missing, `mcp.enabled` is off, or the manager lacks `afina_view`.
 - The scopes `mcp:read` and `mcp:call` are enough. No write scope is used.
+- When only `evo.tools.*` are listed, the connection is compact (`/mcp/compact`): the tools
+  named here are operations. `evo.tools.search` with `{"package": "apaywall", "detail": "names"}` lists
+  them, with `{"names": ["<operation>"]}` it gives the schema; call each through the `gateway` it
+  names, with the arguments shown here.
 
 ## Instructions
 
