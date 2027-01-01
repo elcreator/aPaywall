@@ -25,7 +25,7 @@ env:
 
 jobs:
   tests:
-    name: Unit tests (PHP ${{ matrix.php }})
+    name: Unit tests (PHP ${{ matrix.php }}, Evolution ${{ matrix.evo }})
     runs-on: ubuntu-latest
     strategy:
       # One PHP version failing still tells us about the others.
@@ -37,10 +37,16 @@ jobs:
         # reported without blocking - remove continue-on-error once upstream
         # treats it as required.
         php: ['8.3', '8.4']
+        evo: [3.5.x]
         experimental: [false]
         include:
           - php: '8.5'
+            evo: 3.5.x
             experimental: true
+          # Evolution 3.6 brings Laravel 13 and needs PHP 8.4.
+          - php: '8.4'
+            evo: 3.6.x
+            experimental: false
     continue-on-error: ${{ matrix.experimental }}
     steps:
       - uses: actions/checkout@v7
@@ -85,6 +91,8 @@ jobs:
       # install job below puts every one of them inside a real core anyway.
       - name: Build Evolution CMS with this plugin
         if: steps.cfg.outputs.test-mode == 'borrowed-core'
+        env:
+          EVO_REF: ${{ matrix.evo }}
         run: ci/compose-evo.sh "$RUNNER_TEMP/evo" --dev
 
       - name: Run the plugin's unit suite
