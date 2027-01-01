@@ -5,6 +5,9 @@ namespace Elcreator\aPaywall\Downloads;
 /** Files in a directory; a path resolving outside it (a link, `..`) counts as missing. */
 final class LocalFileStore implements VersionedFileStore
 {
+    /** Test seam. */
+    public static int $settleSeconds = 2;
+
     public function __construct(private readonly string $root)
     {
     }
@@ -33,21 +36,20 @@ final class LocalFileStore implements VersionedFileStore
 
     /**
      * The change time also moves when a copy keeps the old modification time. Times are whole seconds, so a file
-     * changed just now could change again within the same one: its content decides until then.
+     * changed just now could change again within the same one: it has no version until then.
      */
     public static function fileVersion(string $file): ?string
     {
+        // Windows has no change time (`ctime` is the creation time): there the content is read.
+        if (PHP_OS_FAMILY === 'Windows') {
+            return @hash_file('sha256', $file) ?: null;
+        }
+
         clearstatcache(true, $file);
         $stat = @stat($file);
 
-        if ($stat === false) {
+        if ($stat === false || max($stat['mtime'], $stat['ctime']) > time() - self::$settleSeconds) {
             return null;
-        }
-
-        if (max($stat['mtime'], $stat['ctime']) >= time() - 2) {
-            $hash = @hash_file('sha256', $file);
-
-            return $hash === false ? null : 'sha256:' . $hash;
         }
 
         return implode(':', [$stat['mtime'], $stat['ctime'], $stat['ino']]);

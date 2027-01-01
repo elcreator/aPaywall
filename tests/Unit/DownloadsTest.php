@@ -323,6 +323,8 @@ it('refuses a download of a right stored for an environment the site does not se
 /** A buyer of PACK-ALPHA, signed in; the file holds 200 000 bytes that differ at every offset. */
 function pwBigFile(): array
 {
+    // The file is new: see LocalFileStore::fileVersion().
+    LocalFileStore::$settleSeconds = 0;
     $root = pwShop(pwLevelSets()['two levels'][0]);
     $buyer = pwUser();
     pwSignIn($buyer);
@@ -425,8 +427,9 @@ it('starts again when the file changed since the first part', function () {
     // Same size and, as after a deployment that keeps times, the same modification time.
     $changed = strrev($content);
     $time = filemtime($file);
-    file_put_contents($file, $changed);
-    touch($file, $time);
+    file_put_contents($file . '.new', $changed);
+    touch($file . '.new', $time);
+    rename($file . '.new', $file);
     clearstatcache();
     [$response, $body] = pwDownload($url, ['Range' => 'bytes=10-', 'If-Range' => $etag]);
 
@@ -471,6 +474,16 @@ it('checks the right and the link again for a resume and takes no credit', funct
     expect($refused->getStatusCode())->toBe(403)->and($body)->toBe('Forbidden')
         ->and($refused->headers->has('Accept-Ranges'))->toBeFalse();
 });
+
+it('offers no resume of a file changed a moment ago, where times are all there is', function () {
+    [$url, $content] = pwBigFile();
+    LocalFileStore::$settleSeconds = 2;
+    [$response, $body] = pwDownload($url, ['Range' => 'bytes=10-']);
+
+    expect($response->getStatusCode())->toBe(200)
+        ->and($body === $content)->toBeTrue()
+        ->and($response->headers->has('Accept-Ranges'))->toBeFalse();
+})->skip(PHP_OS_FAMILY === 'Windows', 'Windows compares the content.');
 
 it('resumes from a filesystem disk', function () {
     [$url, $content, $file] = pwBigFile();
