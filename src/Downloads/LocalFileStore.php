@@ -27,9 +27,30 @@ final class LocalFileStore implements VersionedFileStore
     public function version(string $path): ?string
     {
         $file = $this->resolve($path);
-        $time = $file === null ? false : filemtime($file);
 
-        return $time === false ? null : (string) $time;
+        return $file === null ? null : self::fileVersion($file);
+    }
+
+    /**
+     * The change time also moves when a copy keeps the old modification time. Times are whole seconds, so a file
+     * changed just now could change again within the same one: its content decides until then.
+     */
+    public static function fileVersion(string $file): ?string
+    {
+        clearstatcache(true, $file);
+        $stat = @stat($file);
+
+        if ($stat === false) {
+            return null;
+        }
+
+        if (max($stat['mtime'], $stat['ctime']) >= time() - 2) {
+            $hash = @hash_file('sha256', $file);
+
+            return $hash === false ? null : 'sha256:' . $hash;
+        }
+
+        return implode(':', [$stat['mtime'], $stat['ctime'], $stat['ino']]);
     }
 
     private function resolve(string $path): ?string

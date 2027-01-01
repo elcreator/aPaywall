@@ -44,6 +44,8 @@ gets the whole new file (with `If-Match`: 412). Every resume is checked like a f
 expired or the right is gone it is refused, and the buyer needs a fresh link. Downloads are not counted, and neither
 a download nor a resume uses a credit. A store of your own resumes when it also implements
 `Elcreator\aPaywall\Downloads\VersionedFileStore`; otherwise it always sends the whole file.
+Files in a local directory and on S3 can be resumed; other disks, e.g. FTP, have no checksum to tell a changed file by,
+so they send the whole file.
 
 The PHP session is closed before the file is sent, so the buyer's other pages do not wait for it. On an S3 disk set
 `'stream_reads' => true`: without it the whole object is fetched to the server first, with the session still open. To

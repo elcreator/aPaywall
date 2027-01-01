@@ -422,10 +422,11 @@ it('starts again when the file changed since the first part', function () {
         ->and(pwDownload($url, ['Range' => 'bytes=10-', 'If-Range' => 'W/' . $etag])[0]->getStatusCode())->toBe(200)
         ->and(pwDownload($url, ['Range' => 'bytes=10-', 'If-Range' => 'Fri, 01 Jan 2027 00:00:00 GMT'])[0]->getStatusCode())->toBe(200);
 
-    // Same size, later time.
+    // Same size and, as after a deployment that keeps times, the same modification time.
     $changed = strrev($content);
+    $time = filemtime($file);
     file_put_contents($file, $changed);
-    touch($file, time() + 60);
+    touch($file, $time);
     clearstatcache();
     [$response, $body] = pwDownload($url, ['Range' => 'bytes=10-', 'If-Range' => $etag]);
 
@@ -474,17 +475,61 @@ it('checks the right and the link again for a resume and takes no credit', funct
 it('resumes from a filesystem disk', function () {
     [$url, $content, $file] = pwBigFile();
     $local = new League\Flysystem\Local\LocalFilesystemAdapter(dirname($file, 2));
-    PwState::$app->instance(FileStore::class, new DiskFileStore(static fn () => new Illuminate\Filesystem\FilesystemAdapter(new League\Flysystem\Filesystem($local), $local)));
+    PwState::$app->instance(FileStore::class, new DiskFileStore(static fn () => new Illuminate\Filesystem\FilesystemAdapter(new League\Flysystem\Filesystem($local), $local, ['root' => dirname($file, 2)])));
     [$response, $body] = pwDownload($url, ['Range' => 'bytes=150001-']);
 
     expect($response->getStatusCode())->toBe(206)
         ->and($body === substr($content, 150_001))->toBeTrue();
 });
 
+it('does not join two files when one replaces the other during the request', function () {
+    [$url] = pwBigFile();
+    PwState::$app->instance(FileStore::class, new class implements VersionedFileStore {
+        private string $version = '1';
+
+        public function size(string $path): ?int
+        {
+            return 3;
+        }
+
+        public function version(string $path): ?string
+        {
+            return $this->version;
+        }
+
+        public function stream(string $path)
+        {
+            $this->version = '2';
+
+            return fopen('data:,new', 'rb');
+        }
+    });
+    [$response, $body] = pwDownload($url, ['Range' => 'bytes=1-']);
+
+    expect($response->getStatusCode())->toBe(503)
+        ->and($response->headers->get('Retry-After'))->toBe('1')
+        ->and($body)->not->toContain('new')
+        ->and(pwDownload($url, ['Range' => 'bytes=1-'])[0]->getStatusCode())->toBe(206);
+});
+
+it('tells versions by the checksum of a disk, and not by its time alone', function () {
+    $local = new League\Flysystem\Local\LocalFilesystemAdapter(sys_get_temp_dir());
+    $disk = static fn (League\Flysystem\FilesystemAdapter $adapter) => new DiskFileStore(new Illuminate\Filesystem\FilesystemAdapter(new League\Flysystem\Filesystem($adapter), $adapter, ['root' => sys_get_temp_dir()]));
+    $plain = $this->createStub(League\Flysystem\FilesystemAdapter::class);
+    $s3 = $this->createStubForIntersectionOfInterfaces([League\Flysystem\FilesystemAdapter::class, League\Flysystem\ChecksumProvider::class]);
+    $s3->method('checksum')->willReturn('abc123');
+    $file = tempnam(sys_get_temp_dir(), 'apw');
+
+    expect($disk($plain)->version('a.zip'))->toBeNull()
+        ->and($disk($s3)->version('a.zip'))->toBe('abc123')
+        ->and($disk($local)->version(basename($file)))->toBe(Elcreator\aPaywall\Downloads\LocalFileStore::fileVersion($file));
+    unlink($file);
+});
+
 it('resumes from a remote stream that cannot seek', function () {
     [$url, $content, $file] = pwBigFile();
     $local = new League\Flysystem\Local\LocalFilesystemAdapter(dirname($file, 2));
-    $disk = new class(new League\Flysystem\Filesystem($local), $local) extends Illuminate\Filesystem\FilesystemAdapter {
+    $disk = new class(new League\Flysystem\Filesystem($local), $local, ['root' => dirname($file, 2)]) extends Illuminate\Filesystem\FilesystemAdapter {
         public function readStream($path)
         {
             return NoSeekStream::open((string) stream_get_contents(parent::readStream($path)));
@@ -513,7 +558,9 @@ it('sends the whole file from a store that cannot tell a version', function () {
     });
     [$response, $body] = pwDownload($url, ['Range' => 'bytes=1-']);
 
-    expect($response->getStatusCode())->toBe(200)
+    expect(pwDownload($url, ['If-Match' => '"x"'])[0]->getStatusCode())->toBe(412)
+        ->and(pwDownload($url, ['If-Match' => '*'])[0]->getStatusCode())->toBe(200)
+        ->and($response->getStatusCode())->toBe(200)
         ->and($body)->toBe('abc')
         ->and($response->headers->has('Accept-Ranges'))->toBeFalse()
         ->and($response->headers->has('ETag'))->toBeFalse();

@@ -47,7 +47,7 @@ final class DownloadController
             $size = $store->size($target['path']);
             $etag = $size === null ? null : self::etag($store, $target['path'], $size);
 
-            if ($etag !== null && !self::matches($request, $etag)) {
+            if ($size !== null && !self::matches($request, $etag)) {
                 return self::plain(412, 'Precondition Failed');
             }
 
@@ -59,6 +59,13 @@ final class DownloadController
 
             $head = $size !== null && $request->isMethod('HEAD');
             $stream = $size === null || $head ? null : $store->stream($target['path']);
+
+            // Replaced between the two looks: the headers would describe the old file, the bytes would be the new one's.
+            if ($stream !== null && $etag !== null && self::etag($store, $target['path'], (int) $store->size($target['path'])) !== $etag) {
+                fclose($stream);
+
+                return self::plain(503, 'Service Unavailable', ['Retry-After' => '1']);
+            }
         } catch (\Throwable $e) {
             // Before the migration, with a broken configuration or key: refused like any other request.
             $this->site->logWarning('aPaywall: a download was refused: ' . $e->getMessage());
@@ -146,11 +153,11 @@ final class DownloadController
     }
 
     /** `If-Match`, which some browsers send to resume. */
-    private static function matches(Request $request, string $etag): bool
+    private static function matches(Request $request, ?string $etag): bool
     {
         $header = trim((string) $request->headers->get('If-Match', ''));
 
-        return $header === '' || $header === '*' || in_array($etag, array_map('trim', explode(',', $header)), true);
+        return $header === '' || $header === '*' || ($etag !== null && in_array($etag, array_map('trim', explode(',', $header)), true));
     }
 
     /** With an `If-Range` of an earlier file (or a date, which is never sent here), the whole file again. */

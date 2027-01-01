@@ -3,6 +3,9 @@
 namespace Elcreator\aPaywall\Downloads;
 
 use Illuminate\Contracts\Filesystem\Filesystem;
+use Illuminate\Filesystem\FilesystemAdapter;
+use League\Flysystem\ChecksumProvider;
+use League\Flysystem\Local\LocalFilesystemAdapter;
 
 /** Files on a Laravel filesystem disk, e.g. S3. */
 final class DiskFileStore implements VersionedFileStore
@@ -34,13 +37,23 @@ final class DiskFileStore implements VersionedFileStore
 
     public function version(string $path): ?string
     {
+        $disk = $this->disk();
+
         try {
-            $time = $this->disk()->lastModified($path);
+            $adapter = $disk instanceof FilesystemAdapter ? $disk->getAdapter() : null;
+
+            if ($adapter instanceof LocalFilesystemAdapter) {
+                return LocalFileStore::fileVersion($disk->path($path));
+            }
+
+            // S3 answers with the object's ETag. Flysystem would read the whole file for a store without checksums,
+            // and a modification time in seconds alone cannot tell two quick updates apart.
+            $checksum = $adapter instanceof ChecksumProvider ? $disk->checksum($path) : false;
         } catch (\Throwable) {
             return null;
         }
 
-        return $time ? (string) $time : null;
+        return is_string($checksum) && $checksum !== '' ? $checksum : null;
     }
 
     private function disk(): Filesystem

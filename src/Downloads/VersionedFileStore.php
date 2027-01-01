@@ -8,6 +8,9 @@ namespace Elcreator\aPaywall\Downloads;
  */
 interface VersionedFileStore extends FileStore
 {
-    /** Any text that changes with the content of the file, e.g. its modification time; null when unknown. */
+    /**
+     * Any text that changes with every change of the content, e.g. a checksum; null when unknown. A modification time in
+     * seconds alone is not enough: a resume would join the parts of two files.
+     */
     public function version(string $path): ?string;
 }
