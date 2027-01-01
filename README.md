@@ -21,9 +21,13 @@ PHP 8.3+ and Evolution CMS 3.5.9+. Products need [aFina](https://github.com/elcr
 ## Install
 
 ```sh
-composer require elcreator/apaywall
+cd core
+php artisan package:installrequire elcreator/apaywall "*"
 php artisan migrate
 ```
+
+The CMS's own command adds the package to `core/custom/composer.json` and puts the previous state back when the
+installation fails.
 
 Upgrading: stop workers and put the site in maintenance first ([Times](docs/privacy.md#times)).
 
