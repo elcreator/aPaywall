@@ -171,5 +171,6 @@ final class PaywallTestContainer extends \Illuminate\Container\Container
 }
 
 require __DIR__ . '/Support/FakeSite.php';
+require __DIR__ . '/Support/NoSeekStream.php';
 require __DIR__ . '/helpers.php';
 require __DIR__ . '/purchases.php';

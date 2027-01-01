@@ -5,7 +5,7 @@ namespace Elcreator\aPaywall\Downloads;
 use Illuminate\Contracts\Filesystem\Filesystem;
 
 /** Files on a Laravel filesystem disk, e.g. S3. */
-final class DiskFileStore implements FileStore
+final class DiskFileStore implements VersionedFileStore
 {
     /** @param Filesystem|\Closure(): Filesystem $disk */
     public function __construct(private Filesystem|\Closure $disk)
@@ -30,6 +30,17 @@ final class DiskFileStore implements FileStore
         }
 
         return is_resource($stream) ? $stream : null;
+    }
+
+    public function version(string $path): ?string
+    {
+        try {
+            $time = $this->disk()->lastModified($path);
+        } catch (\Throwable) {
+            return null;
+        }
+
+        return $time ? (string) $time : null;
     }
 
     private function disk(): Filesystem

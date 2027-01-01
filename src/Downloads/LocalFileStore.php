@@ -3,7 +3,7 @@
 namespace Elcreator\aPaywall\Downloads;
 
 /** Files in a directory; a path resolving outside it (a link, `..`) counts as missing. */
-final class LocalFileStore implements FileStore
+final class LocalFileStore implements VersionedFileStore
 {
     public function __construct(private readonly string $root)
     {
@@ -22,6 +22,14 @@ final class LocalFileStore implements FileStore
         $handle = $file === null ? false : fopen($file, 'rb');
 
         return $handle === false ? null : $handle;
+    }
+
+    public function version(string $path): ?string
+    {
+        $file = $this->resolve($path);
+        $time = $file === null ? false : filemtime($file);
+
+        return $time === false ? null : (string) $time;
     }
 
     private function resolve(string $path): ?string

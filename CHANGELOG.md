@@ -7,6 +7,9 @@ All notable changes to this package are recorded here. The format follows
 
 ### Added
 
+- Downloads can be resumed: one byte range is answered with 206 (416 outside the file), with an `ETag` for
+  `If-Range` and `If-Match`. The link and the right are checked on every request as before. A custom `FileStore`
+  resumes when it implements the new `VersionedFileStore`.
 - Rights, waivers, credits, level sources and erasures keep UTC seconds and the zone they were recorded in. New
   migration; earlier rows are read in the website's present zone (marked `assumed`). **Upgrading:** stop workers and
   put the site in maintenance until `php artisan migrate` has run ([Times](docs/privacy.md#times)).
@@ -26,6 +29,7 @@ All notable changes to this package are recorded here. The format follows
 
 ### Fixed
 
+- A download no longer holds the PHP session while the file is sent: the buyer's other pages had to wait for it.
 - Erasure deletes the user's row in `paywall_access_revisions` (last, in the same transaction) instead of raising it,
   and find/export list it. Manager notes of manual levels go to the erasure's audit row and open a `notes_kept`
   review in aFina's Reviews tab; resolving it clears them. New migration adds `paywall_erasures.kept_notes`.

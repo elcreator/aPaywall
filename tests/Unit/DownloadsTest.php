@@ -6,19 +6,28 @@ use Elcreator\aPaywall\Downloads\DiskFileStore;
 use Elcreator\aPaywall\Downloads\DownloadKey;
 use Elcreator\aPaywall\Downloads\Downloads;
 use Elcreator\aPaywall\Downloads\DownloadsBlock;
+use Elcreator\aPaywall\Downloads\FileStore;
 use Elcreator\aPaywall\Downloads\LinkSigner;
 use Elcreator\aPaywall\Downloads\LocalFileStore;
+use Elcreator\aPaywall\Downloads\VersionedFileStore;
 use Elcreator\aPaywall\Http\CreditController;
 use Elcreator\aPaywall\Http\DownloadController;
 use Elcreator\aPaywall\Http\FormToken;
+use Elcreator\aPaywall\Purchases\Catalog;
 use Elcreator\aPaywall\Purchases\PurchaseReconciler;
 use Illuminate\Support\Facades\DB;
+use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
 
-/** @return array{0: Response, 1: string} the response and the body it streams */
-function pwDownload(string $url): array
+/**
+ * @param array<string, string> $headers
+ * @return array{0: Response, 1: string} the response and the body it streams
+ */
+function pwDownload(string $url, array $headers = [], string $method = 'GET'): array
 {
-    $response = PwState::$app->make(DownloadController::class)(substr($url, strlen('/paywall/download/')));
+    $request = Request::create($url, $method);
+    $request->headers->add($headers);
+    $response = PwState::$app->make(DownloadController::class)(substr($url, strlen('/paywall/download/')), $request)->prepare($request);
     ob_start();
     $response->sendContent();
 
@@ -310,3 +319,241 @@ it('refuses a download of a right stored for an environment the site does not se
     expect(pwDownload('/paywall/download/' . PwState::$app->make(LinkSigner::class)->token($buyer, 'PACK-ALPHA', 'zip', 60))[0]->getStatusCode())->toBe(403);
 });
 
+
+/** A buyer of PACK-ALPHA, signed in; the file holds 200 000 bytes that differ at every offset. */
+function pwBigFile(): array
+{
+    $root = pwShop(pwLevelSets()['two levels'][0]);
+    $buyer = pwUser();
+    pwSignIn($buyer);
+    pwBuy($buyer, ['PACK-ALPHA']);
+    $content = implode('', array_map(static fn (int $i) => sprintf('%08d', $i), range(1, 25_000)));
+    file_put_contents($root . '/packs/alpha.zip', $content);
+    clearstatcache();
+
+    return [PwState::$app->make(Downloads::class)->entries($buyer)[0]['files'][0]['url'], $content, $root . '/packs/alpha.zip', $buyer];
+}
+
+it('sends one byte range and resumes where a download stopped', function (string $range, int $start, int $length) {
+    [$url, $content] = pwBigFile();
+    [$response, $body] = pwDownload($url, ['Range' => $range]);
+
+    expect($response->getStatusCode())->toBe(206)
+        ->and($body === substr($content, $start, $length))->toBeTrue()
+        ->and($response->headers->get('Content-Range'))->toBe('bytes ' . $start . '-' . ($start + $length - 1) . '/200000')
+        ->and($response->headers->get('Content-Length'))->toBe((string) $length)
+        ->and($response->headers->get('Accept-Ranges'))->toBe('bytes')
+        ->and($response->headers->get('Cache-Control'))->toContain('no-store')
+        ->and($response->headers->get('Content-Disposition'))->toContain('alpha.zip');
+})->with([
+    'the rest' => ['bytes=70001-', 70_001, 129_999],
+    'from the start' => ['bytes=0-', 0, 200_000],
+    'a part' => ['bytes=100-70000', 100, 69_901],
+    'past the end' => ['bytes=199990-999999', 199_990, 10],
+    'the last bytes' => ['bytes=-5', 199_995, 5],
+    'more last bytes than there are' => ['bytes=-999999', 0, 200_000],
+]);
+
+it('answers 416 to a range outside the file', function (string $range) {
+    [$url] = pwBigFile();
+    [$response, $body] = pwDownload($url, ['Range' => $range]);
+
+    expect($response->getStatusCode())->toBe(416)
+        ->and($response->headers->get('Content-Range'))->toBe('bytes */200000')
+        ->and($body)->toBe('Range Not Satisfiable');
+})->with(['bytes=200000-', 'bytes=99999999999999999999-', 'bytes=-0']);
+
+it('sends the whole file for several ranges or an invalid one', function (string $range) {
+    [$url, $content] = pwBigFile();
+    [$response, $body] = pwDownload($url, ['Range' => $range]);
+
+    expect($response->getStatusCode())->toBe(200)
+        ->and($body === $content)->toBeTrue()
+        ->and($response->headers->has('Content-Range'))->toBeFalse()
+        ->and($response->headers->get('Accept-Ranges'))->toBe('bytes');
+})->with(['bytes=0-1,5-6', 'bytes=9-5', 'bytes=-', 'items=0-5', 'bytes=a-b']);
+
+it('sends an empty file whole', function () {
+    [$url, , $file] = pwBigFile();
+    file_put_contents($file, '');
+    clearstatcache();
+    [$response, $body] = pwDownload($url, ['Range' => 'bytes=0-']);
+
+    expect($response->getStatusCode())->toBe(200)->and($body)->toBe('')
+        ->and($response->headers->get('Content-Length'))->toBe('0');
+});
+
+it('answers HEAD with the headers of the whole file, without opening it', function () {
+    [$url] = pwBigFile();
+    $store = new class implements VersionedFileStore {
+        public function size(string $path): ?int
+        {
+            return 200_000;
+        }
+
+        public function version(string $path): ?string
+        {
+            return '1';
+        }
+
+        public function stream(string $path)
+        {
+            throw new LogicException('opened');
+        }
+    };
+    PwState::$app->instance(FileStore::class, $store);
+    [$response, $body] = pwDownload($url, ['Range' => 'bytes=5-'], 'HEAD');
+
+    expect($response->getStatusCode())->toBe(200)
+        ->and($body)->toBe('')
+        ->and($response->headers->get('Content-Length'))->toBe('200000')
+        ->and($response->headers->get('Accept-Ranges'))->toBe('bytes')
+        ->and($response->headers->get('ETag'))->not->toBeNull()
+        ->and($response->headers->has('Content-Range'))->toBeFalse();
+});
+
+it('starts again when the file changed since the first part', function () {
+    [$url, $content, $file] = pwBigFile();
+    $etag = pwDownload($url)[0]->headers->get('ETag');
+
+    expect($etag)->toMatch('/^"[0-9a-f]{32}"$/')
+        ->and(pwDownload($url, ['Range' => 'bytes=10-', 'If-Range' => $etag])[0]->getStatusCode())->toBe(206)
+        ->and(pwDownload($url, ['Range' => 'bytes=10-', 'If-Match' => '"x", ' . $etag])[0]->getStatusCode())->toBe(206)
+        ->and(pwDownload($url, ['Range' => 'bytes=10-', 'If-Range' => 'W/' . $etag])[0]->getStatusCode())->toBe(200)
+        ->and(pwDownload($url, ['Range' => 'bytes=10-', 'If-Range' => 'Fri, 01 Jan 2027 00:00:00 GMT'])[0]->getStatusCode())->toBe(200);
+
+    // Same size, later time.
+    $changed = strrev($content);
+    file_put_contents($file, $changed);
+    touch($file, time() + 60);
+    clearstatcache();
+    [$response, $body] = pwDownload($url, ['Range' => 'bytes=10-', 'If-Range' => $etag]);
+
+    expect($response->getStatusCode())->toBe(200)
+        ->and($body === $changed)->toBeTrue()
+        ->and($response->headers->get('ETag'))->not->toBe($etag)
+        ->and(pwDownload($url, ['Range' => 'bytes=10-', 'If-Match' => $etag])[0]->getStatusCode())->toBe(412);
+});
+
+it('gives another ETag when the file key points to another file', function () {
+    [$url, , $file] = pwBigFile();
+    $etag = pwDownload($url)[0]->headers->get('ETag');
+    copy($file, dirname($file) . '/alpha-2.zip');
+    touch(dirname($file) . '/alpha-2.zip', filemtime($file));
+    clearstatcache();
+    PwState::$app['config']->set('cms.settings.aPaywall.products.pack-alpha.files.zip', 'packs/alpha-2.zip');
+    array_map(PwState::$app->forgetInstance(...), [Catalog::class, Downloads::class, DownloadController::class]);
+
+    $response = pwDownload($url)[0];
+
+    expect($response->getStatusCode())->toBe(200)
+        ->and($response->headers->get('Content-Disposition'))->toContain('alpha-2.zip')
+        ->and($response->headers->get('ETag'))->not->toBe($etag);
+});
+
+it('checks the right and the link again for a resume and takes no credit', function () {
+    [$url, , , $buyer] = pwBigFile();
+    pwCredits($buyer, 1);
+    $resume = ['Range' => 'bytes=10-'];
+
+    expect(pwDownload($url)[0]->getStatusCode())->toBe(200)
+        ->and(pwDownload($url, $resume)[0]->getStatusCode())->toBe(206)
+        ->and(pwDownload($url, $resume)[0]->getStatusCode())->toBe(206)
+        ->and(PwState::$app->make(Credits::class)->balance($buyer))->toBe(1);
+
+    $expired = (new LinkSigner(PwState::$app->make(DownloadKey::class), static fn () => time() - 3600))->token($buyer, 'PACK-ALPHA', 'zip', 60);
+    expect(pwDownload('/paywall/download/' . $expired, $resume)[0]->getStatusCode())->toBe(403);
+
+    PwState::$app->make(PurchaseReconciler::class)->refunded('scommerce', '501', 'live');
+    [$refused, $body] = pwDownload($url, $resume);
+
+    expect($refused->getStatusCode())->toBe(403)->and($body)->toBe('Forbidden')
+        ->and($refused->headers->has('Accept-Ranges'))->toBeFalse();
+});
+
+it('resumes from a filesystem disk', function () {
+    [$url, $content, $file] = pwBigFile();
+    $local = new League\Flysystem\Local\LocalFilesystemAdapter(dirname($file, 2));
+    PwState::$app->instance(FileStore::class, new DiskFileStore(static fn () => new Illuminate\Filesystem\FilesystemAdapter(new League\Flysystem\Filesystem($local), $local)));
+    [$response, $body] = pwDownload($url, ['Range' => 'bytes=150001-']);
+
+    expect($response->getStatusCode())->toBe(206)
+        ->and($body === substr($content, 150_001))->toBeTrue();
+});
+
+it('resumes from a remote stream that cannot seek', function () {
+    [$url, $content, $file] = pwBigFile();
+    $local = new League\Flysystem\Local\LocalFilesystemAdapter(dirname($file, 2));
+    $disk = new class(new League\Flysystem\Filesystem($local), $local) extends Illuminate\Filesystem\FilesystemAdapter {
+        public function readStream($path)
+        {
+            return NoSeekStream::open((string) stream_get_contents(parent::readStream($path)));
+        }
+    };
+    PwState::$app->instance(FileStore::class, new DiskFileStore($disk));
+    expect(fseek($disk->readStream('packs/alpha.zip'), 5))->toBe(-1);
+    [$response, $body] = pwDownload($url, ['Range' => 'bytes=70001-150000']);
+
+    expect($response->getStatusCode())->toBe(206)
+        ->and($body === substr($content, 70_001, 80_000))->toBeTrue();
+});
+
+it('sends the whole file from a store that cannot tell a version', function () {
+    [$url] = pwBigFile();
+    PwState::$app->instance(FileStore::class, new class implements FileStore {
+        public function size(string $path): ?int
+        {
+            return 3;
+        }
+
+        public function stream(string $path)
+        {
+            return fopen('data:,abc', 'rb');
+        }
+    });
+    [$response, $body] = pwDownload($url, ['Range' => 'bytes=1-']);
+
+    expect($response->getStatusCode())->toBe(200)
+        ->and($body)->toBe('abc')
+        ->and($response->headers->has('Accept-Ranges'))->toBeFalse()
+        ->and($response->headers->has('ETag'))->toBeFalse();
+});
+
+it('lets another page of the buyer open the session during a download', function () {
+    $dir = sys_get_temp_dir() . '/apaywall-session-' . bin2hex(random_bytes(4));
+    mkdir($dir);
+    register_shutdown_function('pwRemoveTree', $dir);
+    $run = static function (string $role) use ($dir) {
+        $pipes = [];
+        $script = dirname(__DIR__) . '/Support/session-lock.php';
+
+        return proc_open([PHP_BINARY, $script, $role, $dir], [['file', $dir . '/in', 'w+'], ['file', $dir . '/' . $role . '.out', 'w'], ['file', $dir . '/' . $role . '.err', 'w']], $pipes);
+    };
+    $until = static function (string $file, float $seconds) use ($dir): bool {
+        for ($end = microtime(true) + $seconds; microtime(true) < $end; usleep(20_000)) {
+            clearstatcache();
+
+            if (is_file($dir . '/' . $file)) {
+                return true;
+            }
+        }
+
+        return false;
+    };
+
+    $download = $run('download');
+    $started = $until('sending', 60);
+    $page = $run('page');
+    $opened = $until('page-done', 10);
+    // Only now may the download end.
+    touch($dir . '/go');
+    proc_close($download);
+    proc_close($page);
+
+    expect($started)->toBeTrue((string) file_get_contents($dir . '/download.err') . file_get_contents($dir . '/download.out'))
+        ->and($opened)->toBeTrue('the page waited for the download')
+        // What SessionRefresher wrote is there, and the download did not overwrite the page's own value.
+        ->and(json_decode((string) file_get_contents($dir . '/page-done'), true))->toBe(['refreshed' => true, 'signedIn' => 1])
+        ->and(file_get_contents($dir . '/download-done'))->toBe('SLOW')
+        ->and((string) file_get_contents($dir . '/sess_apaywalltest'))->toContain('page_was_here');
+});

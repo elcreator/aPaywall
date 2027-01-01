@@ -38,6 +38,17 @@ user, and checks the right in the database on every request. Responses are `priv
 `downloads.key` (`APAYWALL_DOWNLOAD_KEY`, 32 bytes as base64 or hex), or a key generated once and kept in the
 database. Any failure, e.g. before `artisan migrate`, is refused with the same 403.
 
+An interrupted download can be resumed: the route answers one byte range with 206, a range outside the file with 416,
+and several ranges with the whole file. The `ETag` changes with the file, so a resume with `If-Range` after an update
+gets the whole new file (with `If-Match`: 412). Every resume is checked like a first request: after the link has
+expired or the right is gone it is refused, and the buyer needs a fresh link. Downloads are not counted, and neither
+a download nor a resume uses a credit. A store of your own resumes when it also implements
+`Elcreator\aPaywall\Downloads\VersionedFileStore`; otherwise it always sends the whole file.
+
+The PHP session is closed before the file is sent, so the buyer's other pages do not wait for it. On an S3 disk set
+`'stream_reads' => true`: without it the whole object is fetched to the server first, with the session still open. To
+resume from such a disk the server reads and drops the bytes before the offset, so that traffic is still paid for.
+
 **Credits.** A consumer of `AllowanceGranted` (`apaywall/<env>/credits.v1`) adds credits of the `credits.allowance`
 kind once per `allowance_id` (aFinaSubscriptions: `afsub:<period uuid>:<kind>`), so a second event for the same
 allowance adds nothing. Contract v1 (`Elcreator\aPaywall\Credits\AllowanceContract`): the aFina envelope with

@@ -26,7 +26,7 @@ paid shop orders, signed downloads and download credits.
   download, and an EVO user group for a course bought on its own. A refund, cancellation or deletion takes them back
   for good. This needs aFina; with sCommerce the checkout asks for the right of withdrawal waiver.
 - **Downloads.** Files live outside the web root. Links are signed and expire, and every request checks the signed-in
-  user's right in the database. Any refusal answers the same 403.
+  user's right in the database. Any refusal answers the same 403. An interrupted download can be resumed.
 - **Download credits.** A subscription package grants credits per period (`AllowanceGranted`). A credit buys any
   product marked `credit` for good; unused credits lapse at the end of their period.
 - **Levels from subscriptions.** A subscription package's `MembershipLevelChanged` gives and takes the level, in
